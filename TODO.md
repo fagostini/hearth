@@ -7,10 +7,10 @@ State on 2026-11-26: v0.1.2 is released on GitHub (.deb, .rpm, signed APK). Linu
 - [ ] **Web filtering card shows made-up numbers.** The Today screen says "SafeSearch on · 4 sites blocked today" from demo data (`app/lib/screens.dart:320`). Either have `hearthd` count blocked lookups per child and send them with the status, or hide the card until it does.
 
 - [x] **Watching video counts as idle.** Now counted through logind's `IdleHint` on GNOME-based desktops, and on any desktop once it has been seen idle. The hint only adds time (a child can set it).
-- [ ] Check which other desktops set `IdleHint` (KDE, Cinnamon, XFCE) and add them to the list in `crates/hearthd/src/main.rs`.
+- [ ] Check which other desktops set `IdleHint` (KDE, Cinnamon, XFCE) and add them to the list in `crates/hearthd/src/main.rs`. Needs a real session of each: trusting one that never sets it would count an idle PC as used. Until then they're trusted once seen idle.
 - [x] **Child can squat their resolver port.** Resolver ports are now 960-988 (privileged), handed to hearth-dns in web.json; hearthd warns if `net.ipv4.ip_unprivileged_port_start` is lowered.
 - [x] **DoH via browser settings.** Setup (or `sudo hearthd browser-policies`) installs locked DoH-off policies for Firefox and Chrome-family browsers; uninstall removes them.
-- [ ] Flatpak browsers: policies live inside the Flatpak (`/var/lib/flatpak/extension/...` or `--filesystem` overrides); not covered.
+- [ ] Flatpak browsers: policies live inside the Flatpak (`/var/lib/flatpak/extension/...` or `--filesystem` overrides); not covered. Lower risk: they share the host network, so the DoH host block and canary still apply.
 - [ ] **Per-app limits key on the systemd unit name**, which the child controls (terminal launch, copied `.desktop`, `systemd-run -u`). Also match `/proc/<pid>/exe` and `.flatpak-info`.
 - [x] **No way to unpair a phone.** `sudo hearthd phones` / `sudo hearthd unpair <key>`.
 - [ ] Rotate the relay topic on unpair (stops a removed phone posting junk to the relay; remaining phones must be told the new topic, so it needs app support).
