@@ -73,9 +73,10 @@ impl Relay {
         self.peers.len()
     }
 
-    /// Paired phones: (public key, name).
+    /// Paired phones: (public key, name). The name is the phone's own choice and gets printed
+    /// in a terminal, so control characters (escape sequences) are dropped and it's capped.
     pub fn phones(&self) -> Vec<(String, String)> {
-        self.peers.iter().map(|p| (p.public.clone(), p.name.clone())).collect()
+        self.peers.iter().map(|p| (p.public.clone(), p.name.chars().filter(|c| !c.is_control()).take(40).collect())).collect()
     }
 
     /// Forget the one phone whose public key starts with `key`. From then on the PC drops
@@ -292,6 +293,8 @@ mod tests {
         let mut r = super::Relay::open("https://relay.example", &path).unwrap();
         let peer = |k: &str| hearth_core::Peer { public: k.into(), name: "p".into(), sent: 0, received: 0, seen: 0 };
         r.peers = vec![peer("abcd1111"), peer("abcd2222"), peer("ffff0000")];
+        r.peers[0].name = "Mum\x1b[2J's phone".into();
+        assert_eq!(r.phones()[0].1, "Mum[2J's phone"); // no escape reaches the terminal
         r.push.insert("ffff0000".into(), "https://push.example/x".into());
         assert!(r.unpair("abcd").unwrap_err().contains("2 phones"));
         assert!(r.unpair("0000").is_err()); // prefix, not substring

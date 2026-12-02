@@ -1611,6 +1611,7 @@ class _PairScreenState extends State<PairScreen> with SingleTickerProviderStateM
   bool busy = false;
   String? error;
   String? tried;
+  final name = TextEditingController(text: "Parent's phone");
 
   Future<void> _onDetect(BarcodeCapture capture) async {
     final code = capture.barcode.text;
@@ -1622,7 +1623,7 @@ class _PairScreenState extends State<PairScreen> with SingleTickerProviderStateM
       error = null;
     });
     try {
-      await h.pair(code);
+      await h.pair(code, name: name.text);
       if (mounted && Navigator.of(context).canPop()) Navigator.of(context).pop();
     } catch (e) {
       if (mounted) {
@@ -1646,6 +1647,7 @@ class _PairScreenState extends State<PairScreen> with SingleTickerProviderStateM
   void dispose() {
     scanner?.dispose();
     scan.dispose();
+    name.dispose();
     super.dispose();
   }
 
@@ -1687,7 +1689,30 @@ class _PairScreenState extends State<PairScreen> with SingleTickerProviderStateM
                       ),
                       textAlign: TextAlign.center,
                     ),
-                    const SizedBox(height: 26),
+                    const SizedBox(height: 18),
+                    // Shown by `hearthd phones` on the PC, to tell several phones apart.
+                    TextField(
+                      controller: name,
+                      maxLength: 40,
+                      textCapitalization: TextCapitalization.words,
+                      style: body(15, color: Colors.white),
+                      cursorColor: Colors.white,
+                      decoration: InputDecoration(
+                        labelText: 'Name for this phone',
+                        labelStyle: body(13, color: const Color(0xFFC9CCDD)),
+                        counterText: '',
+                        isDense: true,
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide: const BorderSide(color: Color(0xFF3A3F62)),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide: const BorderSide(color: Colors.white),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 18),
                     Semantics(
                       label: 'Camera view, waiting for a pairing code',
                       child: Container(
@@ -1751,7 +1776,7 @@ class _PairScreenState extends State<PairScreen> with SingleTickerProviderStateM
                     ),
                     const SizedBox(height: 14),
                     OutlinedButton(
-                      onPressed: () => _typeCode(context),
+                      onPressed: () => _typeCode(context, name.text),
                       style: OutlinedButton.styleFrom(
                         minimumSize: const Size.fromHeight(52),
                         foregroundColor: Colors.white,
@@ -1783,7 +1808,7 @@ String pairingError(String code, Object e) {
 }
 
 /// Paste the code shown on the PC (`sudo hearthd pair --text` prints it).
-Future<void> _typeCode(BuildContext context) async {
+Future<void> _typeCode(BuildContext context, String phoneName) async {
   final field = TextEditingController();
   String? error;
   var busy = false;
@@ -1814,7 +1839,7 @@ Future<void> _typeCode(BuildContext context) async {
                     if (h == null) return Navigator.of(ctx).pop();
                     set(() => busy = true);
                     try {
-                      await h.pair(field.text);
+                      await h.pair(field.text, name: phoneName);
                       if (ctx.mounted) Navigator.of(ctx).pop();
                       if (context.mounted && Navigator.of(context).canPop()) Navigator.of(context).pop();
                     } catch (e) {

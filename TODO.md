@@ -14,7 +14,7 @@ State on 2026-11-26: v0.1.2 is released on GitHub (.deb, .rpm, signed APK). Linu
 - [ ] **Per-app limits key on the systemd unit name**, which the child controls (terminal launch, copied `.desktop`, `systemd-run -u`). Also match `/proc/<pid>/exe` and `.flatpak-info`.
 - [x] **No way to unpair a phone.** `sudo hearthd phones` / `sudo hearthd unpair <key>`.
 - [ ] Rotate the relay topic on unpair (stops a removed phone posting junk to the relay; remaining phones must be told the new topic, so it needs app support).
-- [ ] Name phones at pairing: they're all "Parent's phone" now, so `hearthd phones` can only tell them apart by key.
+- [x] Name phones at pairing: they're all "Parent's phone" now, so `hearthd phones` can only tell them apart by key.
 - [ ] **Linger survives logout.** TerminateSession leaves a lingering child's `app.slice` running; also kill it (or `SetUserLinger(uid, false)`).
 
 ## Smaller fixes

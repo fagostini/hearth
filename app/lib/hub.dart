@@ -214,7 +214,11 @@ class Hub extends ChangeNotifier {
   }
 
   /// ponytail: fixed name; a "name this phone" field when there are settings.
-  Future<void> pair(String code) async {
+  /// [name] tells phones apart on the PC (`hearthd phones`); trimmed, at most 40 characters.
+  Future<void> pair(String code, {String name = "Parent's phone"}) async {
+    var phoneName = name.trim();
+    if (phoneName.isEmpty) phoneName = "Parent's phone";
+    if (phoneName.length > 40) phoneName = phoneName.substring(0, 40);
     if (stateKey.isEmpty) {
       // Only the visible app pairs, so this is the one place a key is made.
       final r = Random.secure();
@@ -222,7 +226,7 @@ class Hub extends ChangeNotifier {
       await _store.write(key: 'pairing_key', value: base64Encode(k));
       stateKey = k;
     }
-    await rust.pair(statePath: statePath, stateKey: stateKey, qr: code, phoneName: "Parent's phone");
+    await rust.pair(statePath: statePath, stateKey: stateKey, qr: code, phoneName: phoneName);
     // Possibly a different PC: nothing from the old one may linger.
     children = null;
     rules.clear();
