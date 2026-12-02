@@ -567,11 +567,13 @@ impl SseDecode for crate::api::Kid {
         let mut var_usedS = <i64>::sse_decode(deserializer);
         let mut var_leftS = <i64>::sse_decode(deserializer);
         let mut var_over = <bool>::sse_decode(deserializer);
+        let mut var_hours = <bool>::sse_decode(deserializer);
         return crate::api::Kid {
             user: var_user,
             used_s: var_usedS,
             left_s: var_leftS,
             over: var_over,
+            hours: var_hours,
         };
     }
 }
@@ -943,6 +945,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::Kid {
             self.used_s.into_into_dart().into_dart(),
             self.left_s.into_into_dart().into_dart(),
             self.over.into_into_dart().into_dart(),
+            self.hours.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -1113,6 +1116,7 @@ impl SseEncode for crate::api::Kid {
         <i64>::sse_encode(self.used_s, serializer);
         <i64>::sse_encode(self.left_s, serializer);
         <bool>::sse_encode(self.over, serializer);
+        <bool>::sse_encode(self.hours, serializer);
     }
 }
 

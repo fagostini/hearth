@@ -31,7 +31,7 @@ App:
 - [x] Turning "Filter websites" off discards the block list (`app/lib/screens.dart`, `web: null`). Keep it, or confirm/Undo.
 - [x] Requests: never expire, only the first is shown, a request before any status shows "USED 0 min" (refreshed on the next status).
 - [x] "Limit reached" pill also shows when outside allowed hours (now "Locked").
-- [ ] Say why a child is locked (limit vs. hours): send the reason in `Kid`.
+- [x] Say why a child is locked (limit vs. hours): send the reason in `Kid`.
 - [x] Pairing: clear `tried` after a failed scan; busy guard on the type-code "Pair" button; "Pair again" must clear children/rules/history/requests.
 - [x] `Hub.open()` failure before `runApp` gives a blank screen; `int.parse` on a malformed window crashes Rules.
 - [x] Today colours children by status order, Week/Rules by rules order: use `paletteFor` everywhere.

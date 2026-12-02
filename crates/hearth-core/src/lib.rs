@@ -65,6 +65,10 @@ pub struct ChildStatus {
     pub left_s: i64,
     /// "ok" or "over".
     pub state: String,
+    /// Why "over": "limit" (daily time used up) or "hours" (outside the allowed hours).
+    /// Empty from older PCs.
+    #[serde(default)]
+    pub reason: String,
 }
 
 /// A child's rules as the app edits them. "School days" are Monday to Friday.

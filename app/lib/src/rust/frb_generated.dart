@@ -464,12 +464,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Kid dco_decode_kid(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4) throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 5) throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
     return Kid(
       user: dco_decode_String(arr[0]),
       usedS: dco_decode_i_64(arr[1]),
       leftS: dco_decode_i_64(arr[2]),
       over: dco_decode_bool(arr[3]),
+      hours: dco_decode_bool(arr[4]),
     );
   }
 
@@ -713,7 +714,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_usedS = sse_decode_i_64(deserializer);
     var var_leftS = sse_decode_i_64(deserializer);
     var var_over = sse_decode_bool(deserializer);
-    return Kid(user: var_user, usedS: var_usedS, leftS: var_leftS, over: var_over);
+    var var_hours = sse_decode_bool(deserializer);
+    return Kid(user: var_user, usedS: var_usedS, leftS: var_leftS, over: var_over, hours: var_hours);
   }
 
   @protected
@@ -1036,6 +1038,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_64(self.usedS, serializer);
     sse_encode_i_64(self.leftS, serializer);
     sse_encode_bool(self.over, serializer);
+    sse_encode_bool(self.hours, serializer);
   }
 
   @protected

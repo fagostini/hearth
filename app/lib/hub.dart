@@ -307,8 +307,8 @@ class Hub extends ChangeNotifier {
       limitMin: limit,
       locked: over,
       note: unlimited ? '${hm(used)} used · no limit' : '${hm(used)} of ${hm(limit)} used',
-      // "over" is also outside allowed hours, so not "Limit reached".
-      pill: over ? 'Locked' : (unlimited ? 'No limit' : '${hm(limit - used)} left'),
+      // Older PCs don't say why: plain "Locked" then.
+      pill: over ? (k?.hours == true ? 'Outside allowed hours' : (k == null ? 'Locked' : 'Limit reached')) : (unlimited ? 'No limit' : '${hm(limit - used)} left'),
     );
   }
 

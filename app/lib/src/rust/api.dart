@@ -146,10 +146,13 @@ class Kid {
   final PlatformInt64 leftS;
   final bool over;
 
-  const Kid({required this.user, required this.usedS, required this.leftS, required this.over});
+  /// Over because it's outside the allowed hours (not the daily limit).
+  final bool hours;
+
+  const Kid({required this.user, required this.usedS, required this.leftS, required this.over, required this.hours});
 
   @override
-  int get hashCode => user.hashCode ^ usedS.hashCode ^ leftS.hashCode ^ over.hashCode;
+  int get hashCode => user.hashCode ^ usedS.hashCode ^ leftS.hashCode ^ over.hashCode ^ hours.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -159,7 +162,8 @@ class Kid {
           user == other.user &&
           usedS == other.usedS &&
           leftS == other.leftS &&
-          over == other.over;
+          over == other.over &&
+          hours == other.hours;
 }
 
 @freezed

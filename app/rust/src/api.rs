@@ -15,6 +15,8 @@ pub struct Kid {
     /// -1 = no limit.
     pub left_s: i64,
     pub over: bool,
+    /// Over because it's outside the allowed hours (not the daily limit).
+    pub hours: bool,
 }
 
 pub struct Rules {
@@ -156,7 +158,7 @@ fn to_msg(body: Body) -> Option<Msg> {
                 Body::Status { children } => Msg::Status {
                     children: children
                         .into_iter()
-                        .map(|c| Kid { over: c.state == "over", user: c.user, used_s: c.used_s, left_s: c.left_s })
+                        .map(|c| Kid { over: c.state == "over", hours: c.reason == "hours", user: c.user, used_s: c.used_s, left_s: c.left_s })
                         .collect(),
                 },
                 Body::ExtensionRequest { id, user, minutes, reason } => Msg::Request { id, user, minutes, reason },

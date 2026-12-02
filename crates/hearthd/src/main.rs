@@ -41,6 +41,8 @@ struct Child {
     answer: (u32, String),
     /// When the child last asked, for the cooldown.
     asked_at: Option<Instant>,
+    /// Locked because it's outside the allowed hours (time may be left), not the daily limit.
+    over_hours: bool,
 }
 
 impl Child {
@@ -106,6 +108,7 @@ fn load_child(store: &store::Store, day: &str, r: config::ChildRule, uid: u32) -
         pending: None,
         answer: (0, String::new()),
         asked_at: None,
+        over_hours: false,
     };
     c.set_rules(rules).with_context(|| format!("saved rules for {}", c.user))?;
     Ok(c)
@@ -151,7 +154,8 @@ fn status_body(children: &[Child], shared: &api::Shared) -> hearth_core::Body {
             .iter()
             .map(|c| {
                 let (left, state, _) = map.get(&c.uid).cloned().unwrap_or((-1, "ok".into(), String::new()));
-                hearth_core::ChildStatus { user: c.user.clone(), used_s: c.used.as_secs() as i64, left_s: left, state }
+                let reason = if state != "over" { "" } else if c.over_hours { "hours" } else { "limit" };
+                hearth_core::ChildStatus { user: c.user.clone(), used_s: c.used.as_secs() as i64, left_s: left, state, reason: reason.into() }
             })
             .collect(),
     }
@@ -505,6 +509,7 @@ async fn main() -> anyhow::Result<()> {
             let limit = Duration::from_secs(today.minutes * 60) + c.bonus;
             let over_limit = c.used >= limit;
             let over = over_limit || outside(today.window, wall.time());
+            c.over_hours = over && !over_limit;
             if !over {
                 c.over_since = None; // back inside the window, or a new day reset `used`
             } else if c.over_since.is_none() && !mine.is_empty() {
