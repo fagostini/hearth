@@ -38,7 +38,7 @@
 Download the `.deb` (Ubuntu/Debian), `.rpm` (Fedora) and the parent app `.apk` from the [latest release](https://github.com/fagostini/hearth/releases/latest). Arch users can build from `packaging/aur/PKGBUILD`, or build everything from source (see [Build](#build)). Then:
 
 ```sh
-sudo apt install ./hearth_0.1.2-1_amd64.deb     # or: sudo dnf install ./hearth-0.1.2-1.x86_64.rpm
+sudo apt install ./hearth_0.1.3-1_amd64.deb     # or: sudo dnf install ./hearth-0.1.3-1.x86_64.rpm
 sudo hearthd setup
 ```
 
