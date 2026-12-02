@@ -57,17 +57,24 @@ impl Child {
 /// Hand the web rules to the resolver (hearth-dns runs unprivileged and can't read the
 /// database) and point the firewall at the children who have them.
 async fn apply_web(children: &[Child], path: &std::path::Path) {
+    // Ports over all children, not only filtered ones, so turning filtering on for one child
+    // doesn't move the others.
+    let ports = dns::ports(&children.iter().map(|c| c.uid).collect::<Vec<_>>());
     let web: Vec<dns::WebPolicy> = children
         .iter()
         .filter_map(|c| {
             let w = c.rules.web.as_ref()?;
-            Some(dns::WebPolicy { user: c.user.clone(), uid: c.uid, safesearch: w.safesearch, block: w.block.clone() })
+            let Some(&port) = ports.get(&c.uid) else {
+                error!(user = c.user, "too many children for resolver ports: web filtering is OFF for this child");
+                return None;
+            };
+            Some(dns::WebPolicy { user: c.user.clone(), uid: c.uid, port, safesearch: w.safesearch, block: w.block.clone() })
         })
         .collect();
     if let Err(e) = dns::write_policies(path, &web) {
         warn!(%e, "web rules not written: filtering keeps its old rules");
     }
-    dns::apply_nft(&web.iter().map(|w| w.uid).collect::<Vec<_>>()).await;
+    dns::apply_nft(&web.iter().map(|w| (w.uid, w.port)).collect::<Vec<_>>()).await;
 }
 
 /// A child's rules (from the database once imported; the TOML only seeds the first run) and
@@ -251,6 +258,12 @@ async fn main() -> anyhow::Result<()> {
         }
     }
     let uids: Vec<u32> = children.iter().map(|c| c.uid).collect();
+    // Our resolver ports are only safe from children while they're privileged.
+    if let Ok(start) = fs::read_to_string("/proc/sys/net/ipv4/ip_unprivileged_port_start") {
+        if start.trim().parse::<u16>().is_ok_and(|s| s <= *dns::PORTS.end()) {
+            warn!(start = start.trim(), "net.ipv4.ip_unprivileged_port_start lets any user take a resolver port: a child could bypass web filtering");
+        }
+    }
     let web_path = PathBuf::from(env::var("HEARTH_WEB").unwrap_or("/run/hearth/web.json".into()));
     apply_web(&children, &web_path).await;
 

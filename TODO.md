@@ -8,7 +8,7 @@ State on 2026-11-26: v0.1.2 is released on GitHub (.deb, .rpm, signed APK). Linu
 
 - [x] **Watching video counts as idle.** Now counted through logind's `IdleHint` on GNOME-based desktops, and on any desktop once it has been seen idle. The hint only adds time (a child can set it).
 - [ ] Check which other desktops set `IdleHint` (KDE, Cinnamon, XFCE) and add them to the list in `crates/hearthd/src/main.rs`.
-- [ ] **Child can squat their resolver port.** `40000 + uid % 20000` (`crates/hearthd/src/dns.rs:19`) is unprivileged and in the ephemeral range; a child (or a lingering user service at boot) can bind it first with an unfiltered resolver. Move to ports < 1024 with `AmbientCapabilities=CAP_NET_BIND_SERVICE`, bind all children at start.
+- [x] **Child can squat their resolver port.** Resolver ports are now 960-988 (privileged), handed to hearth-dns in web.json; hearthd warns if `net.ipv4.ip_unprivileged_port_start` is lowered.
 - [ ] **DoH via browser settings.** Known DoH hosts are now blocked in DNS; setup should also install Firefox/Chrome policies: DoH off and locked.
 - [ ] **Per-app limits key on the systemd unit name**, which the child controls (terminal launch, copied `.desktop`, `systemd-run -u`). Also match `/proc/<pid>/exe` and `.flatpak-info`.
 - [x] **No way to unpair a phone.** `sudo hearthd phones` / `sudo hearthd unpair <key>`.

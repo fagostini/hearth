@@ -4,4 +4,6 @@ set -e
 if [ "$1" = configure ]; then
     systemctl reload dbus 2>/dev/null || true
     [ -n "$2" ] || echo "Hearth is installed. Set it up with:  sudo hearthd setup"
+    # Upgrade: both together, so the resolver and the firewall agree on the ports.
+    [ -z "$2" ] || systemctl try-restart hearth-dns hearthd 2>/dev/null || true
 fi

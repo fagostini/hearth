@@ -14,10 +14,19 @@ use tokio::{
 use anyhow::Context;
 use tracing::{error, info, warn};
 
-/// Each child's resolver port. Derived from the UID so the resolver and the firewall
-/// rules agree without sharing state.
-pub fn port(uid: u32) -> u16 {
-    40000 + (uid % 20000) as u16
+/// Each child's resolver port: privileged (< 1024), so a child can't bind it first with an
+/// unfiltered resolver of their own (unprivileged ports are open to any user, at boot too).
+/// hearthd hands the ports to hearth-dns in web.json, so both always agree.
+/// ponytail: fixed range; 960-988 is unassigned on desktops. 29 children is plenty.
+pub const PORTS: std::ops::RangeInclusive<u16> = 960..=988;
+
+/// Port per child, by UID order so it stays put while the set of children doesn't change.
+/// Children past the end of the range get none (and no web filtering; hearthd warns).
+pub fn ports(uids: &[u32]) -> HashMap<u32, u16> {
+    let mut sorted = uids.to_vec();
+    sorted.sort_unstable();
+    sorted.dedup();
+    sorted.into_iter().zip(PORTS).collect()
 }
 
 /// Firefox checks this name and turns its own DNS-over-HTTPS off if it doesn't resolve.
@@ -56,6 +65,7 @@ pub struct Policy {
 pub struct WebPolicy {
     pub user: String,
     pub uid: u32,
+    pub port: u16,
     pub safesearch: bool,
     pub block: Vec<String>,
 }
@@ -247,7 +257,9 @@ pub async fn run(path: PathBuf) -> anyhow::Result<()> {
             }
         }
     };
-    let mut live: HashMap<u32, Shared> = HashMap::new();
+    // By (uid, port): a child whose port moved (children added or removed) gets a new listener.
+    // ponytail: the old one stays bound until hearth-dns restarts; harmless, nothing is sent there.
+    let mut live: HashMap<(u32, u16), Shared> = HashMap::new();
     let mut last = None;
     loop {
         match std::fs::read(&path) {
@@ -260,19 +272,19 @@ pub async fn run(path: PathBuf) -> anyhow::Result<()> {
                             block: w.block.iter().map(|d| d.trim_end_matches('.').to_ascii_lowercase()).collect(),
                             safesearch: w.safesearch,
                         };
-                        match live.get(&w.uid) {
+                        match live.get(&(w.uid, w.port)) {
                             Some(shared) => *shared.write().unwrap() = p,
                             None => {
                                 let shared = Arc::new(std::sync::RwLock::new(p));
-                                if let Err(e) = serve(shared.clone(), port(w.uid), up).await {
+                                if let Err(e) = serve(shared.clone(), w.port, up).await {
                                     // One child's taken port mustn't stop the others; retried
                                     // on the next pass because `last` stays unset.
                                     error!(user = w.user, uid = w.uid, "{e:#}");
                                     all_up = false;
                                     continue;
                                 }
-                                live.insert(w.uid, shared);
-                                info!(user = w.user, uid = w.uid, port = port(w.uid), %up, "resolver listening");
+                                live.insert((w.uid, w.port), shared);
+                                info!(user = w.user, uid = w.uid, port = w.port, %up, "resolver listening");
                             }
                         }
                     }
@@ -294,11 +306,11 @@ pub async fn run(path: PathBuf) -> anyhow::Result<()> {
 /// nftables ruleset for children with web rules: redirect their DNS (any server, UDP
 /// and TCP, IPv4 and IPv6) to their resolver port, and reject DNS-over-TLS.
 /// Applied atomically; replaces any previous Hearth table.
-pub fn nft_rules(uids: &[u32]) -> String {
+pub fn nft_rules(children: &[(u32, u16)]) -> String {
     let mut nat = String::new();
     let mut filter = String::new();
-    for &u in uids {
-        nat += &format!("    meta skuid {u} meta l4proto {{ tcp, udp }} th dport 53 redirect to :{}\n", port(u));
+    for &(u, port) in children {
+        nat += &format!("    meta skuid {u} meta l4proto {{ tcp, udp }} th dport 53 redirect to :{port}\n");
         filter += &format!("    meta skuid {u} meta l4proto {{ tcp, udp }} th dport 853 reject\n");
     }
     format!(
@@ -312,9 +324,9 @@ pub async fn nft_present() -> bool {
     out.is_ok_and(|o| o.status.success())
 }
 
-pub async fn apply_nft(uids: &[u32]) {
+pub async fn apply_nft(children: &[(u32, u16)]) {
     use tokio::process::Command;
-    let rules = nft_rules(uids);
+    let rules = nft_rules(children);
     let child = Command::new("nft").args(["-f", "-"]).stdin(std::process::Stdio::piped()).spawn();
     let res = async {
         let mut c = child?;
@@ -324,7 +336,7 @@ pub async fn apply_nft(uids: &[u32]) {
         anyhow::Ok(())
     };
     match res.await {
-        Ok(()) => info!(children = uids.len(), "firewall rules applied"),
+        Ok(()) => info!(children = children.len(), "firewall rules applied"),
         Err(e) => warn!(%e, "firewall rules NOT applied: web filtering is off"),
     }
 }
@@ -362,11 +374,13 @@ mod tests {
 
     #[test]
     fn helpers() {
-        assert_eq!(port(1001), 41001);
+        let p = ports(&[1003, 1001, 1001, 1002]);
+        assert_eq!((p[&1001], p[&1002], p[&1003]), (960, 961, 962));
+        assert!(ports(&(1000..1100).collect::<Vec<_>>()).values().all(|&x| x < 1024));
         assert_eq!(upstream("# x\nnameserver 127.0.0.53\noptions edns0\n"), Some("127.0.0.53:53".parse().unwrap()));
         assert_eq!(upstream("nameserver fe80::1%eth0\n"), Some("[fe80::1]:53".parse().unwrap()));
-        let r = nft_rules(&[1001]);
-        assert!(r.contains("meta skuid 1001 meta l4proto { tcp, udp } th dport 53 redirect to :41001"));
+        let r = nft_rules(&[(1001, 960)]);
+        assert!(r.contains("meta skuid 1001 meta l4proto { tcp, udp } th dport 53 redirect to :960"));
         assert!(r.contains("dport 853 reject"));
     }
 
