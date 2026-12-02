@@ -195,6 +195,8 @@ class _RingPainter extends CustomPainter {
 
 // ---------- Today ----------
 
+String _hm(DateTime t) => '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+
 String _today() {
   const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
   const months = [
@@ -232,13 +234,14 @@ class TodayScreen extends StatelessWidget {
     final demo = h == null || !h.paired;
     final kids = live ? h!.children! : (demo ? Demo.children : <Child>[]);
     final req = h != null && h.paired ? h.requests.firstOrNull : Demo.request;
+    final stale = h?.staleSince;
     final list = ListView(
       // Always scrollable, so pull-to-refresh works when the list is short.
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(20, 24, 20, 24),
       children: [
         Header(
-          over: demo ? 'Sunday 22 November · 17:46' : _today(),
+          over: demo ? 'Sunday 22 November · 17:46' : (stale == null ? _today() : 'Last update ${_hm(stale)}'),
           title: 'Today',
           trailing: Material(
             color: C.surface,
@@ -251,22 +254,23 @@ class TodayScreen extends StatelessWidget {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    LiveDot(color: h?.problem == null ? const Color(0xFF1F9A8A) : C.muted),
+                    LiveDot(color: h?.problem == null && stale == null ? const Color(0xFF1F9A8A) : C.muted),
                     const SizedBox(width: 8),
-                    Text('Family PC', style: body(12, weight: 600, color: const Color(0xFF13776A), height: 1.2)),
+                    Text(h?.problem != null || stale != null ? 'Family PC · offline' : 'Family PC', style: body(12, weight: 600, color: const Color(0xFF13776A), height: 1.2)),
                   ],
                 ),
               ),
             ),
           ),
         ),
-        if (h?.problem case final p?) ...[
+        if (h?.problem != null) ...[
           const SizedBox(height: 14),
           Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(color: const Color(0xFFFBE9E0), borderRadius: BorderRadius.circular(16)),
             child: Text(
-              'Can\'t reach the PC right now. Retrying. ($p)',
+              // The raw error is in the Family PC sheet; here, plain words.
+              'Can\'t reach Hearth\'s relay right now. Retrying…',
               style: body(13, color: const Color(0xFFA33F14)),
             ),
           ),
@@ -371,6 +375,12 @@ Future<void> _pcSheet(BuildContext context) async {
             padding: const EdgeInsets.all(16),
             child: Text('Family PC', style: display(20, weight: 700)),
           ),
+          if (h?.problem case final p?)
+            ListTile(
+              leading: const Icon(Icons.error_outline),
+              title: const Text('Last connection error'),
+              subtitle: Text(p, style: body(12, color: C.muted)),
+            ),
           ListTile(
             leading: const Icon(Icons.qr_code_scanner),
             title: const Text('Pair again'),
@@ -774,6 +784,7 @@ class _WeekScreenState extends State<WeekScreen> {
 
   Widget _build(Hub? h) {
     final live = h != null && h.history.isNotEmpty;
+    if (!live && h != null && h.paired) return const _Waiting(title: 'Week');
     final weeks = live
         ? [for (final x in h.history.values) WeekData.fromPc(x)]
         : [for (final c in Demo.children) WeekData(c.name, Demo.week, Demo.apps)];
@@ -1093,11 +1104,13 @@ class _RulesScreenState extends State<RulesScreen> {
   int who = 0;
   final Map<String, rust.Rules> drafts = {}; // edits not yet confirmed by the PC
   Timer? debounce;
+  Hub? _hub; // for flushing unsent edits when the screen goes away
   String? saving; // user whose edit is waiting to be sent
   final List<rust.Rules> demo = [..._demoRules];
 
   @override
   void dispose() {
+    if (debounce?.isActive ?? false) _flush(_hub!);
     debounce?.cancel();
     super.dispose();
   }
@@ -1133,22 +1146,29 @@ class _RulesScreenState extends State<RulesScreen> {
       saving = next.user;
     });
     if (h == null || h.rules.isEmpty) return;
+    _hub = h;
     debounce?.cancel();
-    debounce = Timer(const Duration(milliseconds: 900), () async {
-      final d = drafts.remove(next.user);
-      if (d == null) return;
+    debounce = Timer(const Duration(milliseconds: 900), () => _flush(h));
+  }
+
+  /// Send every child's pending edit, not only the last one touched.
+  Future<void> _flush(Hub h) async {
+    final pending = [...drafts.values];
+    drafts.clear();
+    for (final d in pending) {
       try {
         await h.saveRules(d);
       } catch (e) {
         if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Not saved: $e')));
-      } finally {
-        if (mounted) setState(() => saving = null);
       }
-    });
+    }
+    if (mounted) setState(() => saving = null);
   }
 
   Widget _build(Hub? h) {
     final live = h != null && h.rules.isNotEmpty;
+    // Paired but nothing from the PC yet: editing demo rules here would go nowhere.
+    if (!live && h != null && h.paired) return const _Waiting(title: 'Rules');
     final all = live ? [for (final r in h.rules.values) drafts[r.user] ?? r] : demo;
     final i = who.clamp(0, all.length - 1);
     final r = all[i];
@@ -1398,7 +1418,7 @@ class _RulesScreenState extends State<RulesScreen> {
       ),
       SizedBox(
         width: 72,
-        child: Text(value == 0 ? 'None' : hm(value), textAlign: TextAlign.center, style: body(17, weight: 600)),
+        child: Text(value == 0 ? 'Blocked' : hm(value), textAlign: TextAlign.center, style: body(17, weight: 600)),
       ),
       IconButton.filledTonal(
         tooltip: '15 minutes more, $label',
@@ -1766,4 +1786,20 @@ class _ViewfinderPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_ViewfinderPainter o) => o.t != t;
+}
+
+/// A paired phone still waiting for the PC's first answer (never demo data: it would look real).
+class _Waiting extends StatelessWidget {
+  const _Waiting({required this.title});
+  final String title;
+
+  @override
+  Widget build(BuildContext context) => ListView(
+    padding: const EdgeInsets.fromLTRB(20, 24, 20, 24),
+    children: [
+      Header(over: 'Family PC', title: title),
+      const SizedBox(height: 18),
+      Panel(child: Text('Waiting for the PC… Make sure it is on and connected.', style: body(14, color: C.muted))),
+    ],
+  );
 }

@@ -56,7 +56,9 @@ class Hub extends ChangeNotifier {
     // and the visible app would drop it as already seen (they share the replay record).
     // Hidden engines handle the push itself (Push._onMessage) and nothing else.
     void maybeStart(AppLifecycleState? s) {
-      if (s == AppLifecycleState.resumed && hub.paired && hub._sub == null) hub.start();
+      // Also when already listening: re-ask (hours-old rings would look live) and reopen the
+      // relay stream in case it went half-open while the phone slept.
+      if (s == AppLifecycleState.resumed && hub.paired) hub.start();
     }
 
     maybeStart(WidgetsBinding.instance.lifecycleState);
@@ -76,6 +78,7 @@ class Hub extends ChangeNotifier {
   String? problem;
   StreamSubscription<rust.Msg>? _sub;
   AppLifecycleListener? _lifecycle;
+  Timer? _tick;
 
   bool get live => children != null;
 
@@ -83,6 +86,8 @@ class Hub extends ChangeNotifier {
 
   void start() {
     _started = DateTime.now();
+    // Redraw once a minute even when the PC is silent: the clock and "Last update" move on.
+    _tick ??= Timer.periodic(const Duration(minutes: 1), (_) => notifyListeners());
     debugPrint('hearth: listening');
     _sub?.cancel();
     _sub = rust
@@ -133,6 +138,10 @@ class Hub extends ChangeNotifier {
 
   DateTime _asked = DateTime.now();
   DateTime _statusAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// When the PC last reported, if that's more than a few minutes ago (else null: fresh).
+  DateTime? get staleSince =>
+      live && DateTime.now().difference(_statusAt) > const Duration(minutes: 3) ? _statusAt : null;
 
   Future<rust.Msg?> openPush(List<int> content) =>
       rust.openPush(statePath: statePath, stateKey: stateKey, payload: Uint8List.fromList(content));
@@ -203,9 +212,16 @@ class Hub extends ChangeNotifier {
 
   /// Send a child's new rules. The PC answers with the rules in force (or a notice).
   Future<void> saveRules(rust.Rules r) async {
+    final old = rules[r.user];
     rules[r.user] = r;
     notifyListeners();
-    await rust.setRules(statePath: statePath, stateKey: stateKey, rules: r);
+    try {
+      await rust.setRules(statePath: statePath, stateKey: stateKey, rules: r);
+    } catch (_) {
+      if (old != null) rules[r.user] = old; // show what the PC really has
+      notifyListeners();
+      rethrow;
+    }
   }
 
   /// Colour set for a child, stable across screens: by position in the PC's list.
@@ -224,6 +240,7 @@ class Hub extends ChangeNotifier {
   @override
   void dispose() {
     _sub?.cancel();
+    _tick?.cancel();
     _lifecycle?.dispose();
     super.dispose();
   }
@@ -232,7 +249,9 @@ class Hub extends ChangeNotifier {
     final p = palette[i % palette.length];
     final used = (k?.usedS.toInt() ?? 0) ~/ 60;
     final leftS = k?.leftS.toInt() ?? -1;
-    final limit = leftS < 0 ? 0 : used + (leftS + 59) ~/ 60;
+    // leftS < 0: the PC has no rule for this child yet. A limit of 0 is "no time at all".
+    final unlimited = leftS < 0;
+    final limit = unlimited ? 0 : used + (leftS + 59) ~/ 60;
     final over = k?.over ?? false;
     return Child(
       name: _display(k?.user ?? name ?? '?'),
@@ -242,8 +261,8 @@ class Hub extends ChangeNotifier {
       usedMin: used,
       limitMin: limit,
       locked: over,
-      note: limit == 0 ? '${hm(used)} used · no limit' : '${hm(used)} of ${hm(limit)} used',
-      pill: over ? 'Limit reached' : (limit == 0 ? 'No limit' : '${hm(limit - used)} left'),
+      note: unlimited ? '${hm(used)} used · no limit' : '${hm(used)} of ${hm(limit)} used',
+      pill: over ? 'Limit reached' : (unlimited ? 'No limit' : '${hm(limit - used)} left'),
     );
   }
 

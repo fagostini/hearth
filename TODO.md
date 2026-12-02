@@ -6,6 +6,49 @@ State on 2026-11-26: v0.1.2 is released on GitHub (.deb, .rpm, signed APK). Linu
 
 - [ ] **Web filtering card shows made-up numbers.** The Today screen says "SafeSearch on · 4 sites blocked today" from demo data (`app/lib/screens.dart:320`). Either have `hearthd` count blocked lookups per child and send them with the status, or hide the card until it does.
 
+- [ ] **Watching video counts as idle.** Time only counts with input in the last 5 min (`crates/hearthd/src/accounting.rs:9`), so a 2 h video costs ~5 min. Use logind's session `IdleHint` (respects players' inhibitors), evdev as fallback.
+- [ ] **Child can squat their resolver port.** `40000 + uid % 20000` (`crates/hearthd/src/dns.rs:19`) is unprivileged and in the ephemeral range; a child (or a lingering user service at boot) can bind it first with an unfiltered resolver. Move to ports < 1024 with `AmbientCapabilities=CAP_NET_BIND_SERVICE`, bind all children at start.
+- [ ] **DoH via browser settings.** Known DoH hosts are now blocked in DNS; setup should also install Firefox/Chrome policies: DoH off and locked.
+- [ ] **Per-app limits key on the systemd unit name**, which the child controls (terminal launch, copied `.desktop`, `systemd-run -u`). Also match `/proc/<pid>/exe` and `.flatpak-info`.
+- [ ] **No way to unpair a phone.** A lost phone keeps full control. `hearthd phones` / `hearthd unpair`, rotate the topic.
+- [ ] **Linger survives logout.** TerminateSession leaves a lingering child's `app.slice` running; also kill it (or `SetUserLinger(uid, false)`).
+
+## Smaller fixes
+
+Daemon:
+- [ ] Time requests: no cooldown (`hearth-agent --ask` loop spams the parent and eats the relay rate limit); an answer to an expired request is dropped silently (reply with a Notice).
+- [ ] `relay.rs`: save the message counter before publishing; `sync_all` before rename (also `hearth-core/src/client.rs`); only `save()` after a message decrypts.
+- [ ] DNS: cap in-flight queries (~256); hearth-dns reads `/etc/resolv.conf` once (roaming laptops keep the old server).
+- [ ] App reopened within 30 s of being closed is SIGKILLed with no SIGTERM: prune `closing` when the cgroup leaves `running()`.
+- [ ] Pairing is saved before the PC confirms; wait for its first Status.
+
+App:
+- [ ] Turning "Filter websites" off discards the block list (`app/lib/screens.dart`, `web: null`). Keep it, or confirm/Undo.
+- [ ] Requests: never expire, only the first is shown, a request before any status shows "USED 0 min".
+- [ ] "Limit reached" pill also shows when outside allowed hours; send the reason in `Kid`.
+- [ ] Pairing: clear `tried` after a failed scan; busy guard on the type-code "Pair" button; "Pair again" must clear children/rules/history/requests.
+- [ ] `Hub.open()` failure before `runApp` gives a blank screen; `int.parse` on a malformed window crashes Rules.
+- [ ] Today colours children by status order, Week/Rules by rules order: use `paletteFor` everywhere.
+- [ ] Push: `_registered = true` before `register()` succeeds; background poll can steal a request from the visible app.
+
+UI/UX:
+- [ ] Request and Pair screens don't scroll: buttons unreachable at large text sizes.
+- [ ] "Saved on the family PC" means "sent"; switch to "Saved" on the PC's `Rules` echo.
+- [ ] Undo for unblocking a site, removing an app limit, clearing a window (now a hidden long-press).
+- [ ] Request screen: the child's asked amount as the first chip.
+- [ ] Accessibility: 36 dp child switch (want 48), 10 pt chart labels, chart semantics label without limits.
+- [ ] Pull-to-refresh on Week and Rules; "Waiting for the PC" with a Retry after ~10 s.
+
+## Ideas
+
+- Lock now / +15 min per child without a request (new `Body` variants).
+- Tamper alerts to the phone: clock jump, nft table gone, hearth-dns down, linger on.
+- Today-only override that resets at midnight.
+- Always-allowed (homework) apps that don't count and work outside hours.
+- Cache last status/rules/history on the phone (encrypted with `stateKey`) so the app opens instantly, marked stale.
+- Weekly summary push; "10 min left" and bedtime heads-up to the parent.
+- Several PCs per phone.
+
 ## Publishing
 
 ### AUR (on hold)
