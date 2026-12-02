@@ -4,10 +4,14 @@ use std::time::Duration;
 /// No input for this long = idle. ponytail: fixed for the MVP; per-child setting if parents ask.
 pub const IDLE_AFTER: Duration = Duration::from_secs(5 * 60);
 
-/// Does this session's time count? `input_age` is `None` when no input device
-/// could be read: unknown counts as active.
-pub fn counts(active: bool, locked: bool, input_age: Option<Duration>) -> bool {
-    active && !locked && input_age.is_none_or(|a| a < IDLE_AFTER)
+/// Does this session's time count? Recent keyboard/mouse input always counts (`input_age`
+/// `None` = no input device readable = counts). `idle_hint` is logind's IdleHint, `Some` only
+/// for sessions whose desktop is known to set it: it stays false while a video player inhibits
+/// idle, so a film with no input still counts. It can only add time, never remove it: the
+/// child can set their own session's IdleHint through logind.
+pub fn counts(active: bool, locked: bool, idle_hint: Option<bool>, input_age: Option<Duration>) -> bool {
+    let input = input_age.is_none_or(|a| a < IDLE_AFTER);
+    active && !locked && (input || idle_hint == Some(false))
 }
 
 /// Cap a tick delta so a stalled daemon or a suspend/resume never adds a big chunk.
@@ -61,11 +65,16 @@ mod tests {
 
     #[test]
     fn counting() {
-        assert!(counts(true, false, Some(S(10))));
-        assert!(!counts(true, false, Some(S(5 * 60)))); // idle
-        assert!(counts(true, false, None)); // unknown = active
-        assert!(!counts(false, false, Some(S(1)))); // background session
-        assert!(!counts(true, true, Some(S(1)))); // locked
+        assert!(counts(true, false, None, Some(S(10))));
+        assert!(!counts(true, false, None, Some(S(5 * 60)))); // idle
+        assert!(counts(true, false, None, None)); // unknown = active
+        assert!(!counts(false, false, None, Some(S(1)))); // background session
+        assert!(!counts(true, true, None, Some(S(1)))); // locked
+        // Desktop that reports idle: a film with no input still counts.
+        assert!(counts(true, false, Some(false), Some(S(60 * 60)))); // film, no input for an hour
+        assert!(counts(true, false, Some(true), Some(S(1)))); // faked idle doesn't hide input
+        assert!(!counts(true, false, Some(true), Some(S(60 * 60)))); // really idle
+        assert!(!counts(true, true, Some(false), None)); // locked still doesn't count
     }
 
     #[test]

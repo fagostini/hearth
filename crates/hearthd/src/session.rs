@@ -19,6 +19,10 @@ pub trait Session {
     #[zbus(property)]
     fn locked_hint(&self) -> zbus::Result<bool>;
     #[zbus(property)]
+    fn idle_hint(&self) -> zbus::Result<bool>;
+    #[zbus(property)]
+    fn desktop(&self) -> zbus::Result<String>;
+    #[zbus(property)]
     fn class(&self) -> zbus::Result<String>;
     #[zbus(property)]
     fn leader(&self) -> zbus::Result<u32>;
@@ -31,6 +35,9 @@ pub struct Info {
     pub uid: u32,
     pub active: bool,
     pub locked: bool,
+    pub idle: bool,
+    /// XDG_SESSION_DESKTOP, lower case ("gnome", "ubuntu", "kde", ...).
+    pub desktop: String,
     pub leader: u32,
     pub scope: String,
 }
@@ -51,10 +58,12 @@ pub async fn list(conn: &Connection, mgr: &ManagerProxy<'_>, uids: &[u32]) -> zb
             if s.class().await? != "user" {
                 return Ok(None);
             }
-            zbus::Result::Ok(Some((s.active().await?, s.locked_hint().await?, s.leader().await?, s.scope().await?)))
+            let flags = (s.active().await?, s.locked_hint().await?, s.idle_hint().await?);
+            let desktop = s.desktop().await.unwrap_or_default().to_ascii_lowercase();
+            zbus::Result::Ok(Some((flags, desktop, s.leader().await?, s.scope().await?)))
         };
-        if let Ok(Some((active, locked, leader, scope))) = read.await {
-            out.push(Info { id, uid, active, locked, leader, scope });
+        if let Ok(Some(((active, locked, idle), desktop, leader, scope))) = read.await {
+            out.push(Info { id, uid, active, locked, idle, desktop, leader, scope });
         }
     }
     Ok(out)

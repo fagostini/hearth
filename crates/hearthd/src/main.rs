@@ -12,7 +12,7 @@ mod store;
 use accounting::{action, capped, counts, outside, remaining, Action};
 use chrono::Datelike;
 use anyhow::Context;
-use std::{collections::HashMap, env, fs, path::PathBuf, time::{Duration, Instant}};
+use std::{collections::{HashMap, HashSet}, env, fs, path::PathBuf, time::{Duration, Instant}};
 use tracing::{error, info, warn};
 
 const TICK: Duration = Duration::from_secs(15);
@@ -256,6 +256,10 @@ async fn main() -> anyhow::Result<()> {
         .await?;
     let mgr = session::ManagerProxy::new(&conn).await?;
 
+    // Sessions whose desktop sets IdleHint: GNOME-based ones from the start (a film watched
+    // right after login never goes idle), others once they've been seen idle.
+    // ponytail: name list; add desktops as they're confirmed to manage IdleHint.
+    let mut idle_aware: HashSet<String> = HashSet::new();
     let mut ending: HashMap<String, Instant> = HashMap::new(); // session id -> SIGTERM sent
     let mut closing: HashMap<std::path::PathBuf, Instant> = HashMap::new(); // app cgroup -> SIGTERM sent
     let mut ticker = tokio::time::interval(TICK);
@@ -397,11 +401,17 @@ async fn main() -> anyhow::Result<()> {
         };
         let input_age = activity.input_age(now);
         ending.retain(|id, _| sessions.iter().any(|s| &s.id == id));
+        idle_aware.retain(|id| sessions.iter().any(|s| &s.id == id));
+        let manages_idle = |s: &session::Info| s.idle || ["gnome", "ubuntu", "pop"].iter().any(|d| s.desktop.contains(d));
+        idle_aware.extend(sessions.iter().filter(|s| manages_idle(s)).map(|s| s.id.clone()));
 
         let mut reached = Vec::new();
         for c in &mut children {
             let mine: Vec<_> = sessions.iter().filter(|s| s.uid == c.uid).collect();
-            let counting = mine.iter().any(|s| counts(s.active, s.locked, input_age));
+            let counting = mine.iter().any(|s| {
+                let hint = idle_aware.contains(&s.id).then_some(s.idle);
+                counts(s.active, s.locked, hint, input_age)
+            });
             if counting {
                 c.used += delta;
             }

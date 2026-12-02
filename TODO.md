@@ -6,7 +6,8 @@ State on 2026-11-26: v0.1.2 is released on GitHub (.deb, .rpm, signed APK). Linu
 
 - [ ] **Web filtering card shows made-up numbers.** The Today screen says "SafeSearch on · 4 sites blocked today" from demo data (`app/lib/screens.dart:320`). Either have `hearthd` count blocked lookups per child and send them with the status, or hide the card until it does.
 
-- [ ] **Watching video counts as idle.** Time only counts with input in the last 5 min (`crates/hearthd/src/accounting.rs:9`), so a 2 h video costs ~5 min. Use logind's session `IdleHint` (respects players' inhibitors), evdev as fallback.
+- [x] **Watching video counts as idle.** Now counted through logind's `IdleHint` on GNOME-based desktops, and on any desktop once it has been seen idle. The hint only adds time (a child can set it).
+- [ ] Check which other desktops set `IdleHint` (KDE, Cinnamon, XFCE) and add them to the list in `crates/hearthd/src/main.rs`.
 - [ ] **Child can squat their resolver port.** `40000 + uid % 20000` (`crates/hearthd/src/dns.rs:19`) is unprivileged and in the ephemeral range; a child (or a lingering user service at boot) can bind it first with an unfiltered resolver. Move to ports < 1024 with `AmbientCapabilities=CAP_NET_BIND_SERVICE`, bind all children at start.
 - [ ] **DoH via browser settings.** Known DoH hosts are now blocked in DNS; setup should also install Firefox/Chrome policies: DoH off and locked.
 - [ ] **Per-app limits key on the systemd unit name**, which the child controls (terminal launch, copied `.desktop`, `systemd-run -u`). Also match `/proc/<pid>/exe` and `.flatpak-info`.
