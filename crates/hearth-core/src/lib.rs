@@ -443,3 +443,18 @@ mod tests {
         assert_eq!(Identity::from_bytes(a.to_bytes()).public(), a.public());
     }
 }
+
+/// Replace a secret state file atomically and durably: owner-only temp file, fsync, rename.
+/// Without the fsync a power cut can leave an empty file after the rename (a lost identity).
+pub fn replace_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let tmp = path.with_extension("tmp");
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    let mut f = o.open(&tmp)?;
+    f.write_all(bytes)?;
+    f.sync_all()?;
+    std::fs::rename(&tmp, path)
+}

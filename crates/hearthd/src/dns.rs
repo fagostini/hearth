@@ -168,6 +168,9 @@ pub fn upstream(resolv_conf: &str) -> Option<SocketAddr> {
 /// Listen on 127.0.0.1 and ::1. A failed ::1 bind (IPv6 turned off) is logged and skipped;
 /// Err only if 127.0.0.1 failed, and then nothing was spawned.
 async fn serve(policy: Shared, port: u16, upstream: SocketAddr) -> anyhow::Result<()> {
+    // Per child: a flood of queries is dropped instead of using up the service's file
+    // descriptors, which would break filtering for every child.
+    let inflight = Arc::new(tokio::sync::Semaphore::new(MAX_INFLIGHT));
     for ip in ["127.0.0.1", "::1"] {
         let addr = SocketAddr::new(ip.parse()?, port);
         let bound = async { Ok::<_, std::io::Error>((UdpSocket::bind(addr).await?, TcpListener::bind(addr).await?)) };
@@ -180,13 +183,15 @@ async fn serve(policy: Shared, port: u16, upstream: SocketAddr) -> anyhow::Resul
             Err(e) => return Err(e).with_context(|| format!("can't listen on {addr}")),
         };
         let udp = Arc::new(udp);
-        let p = policy.clone();
+        let (p, sem) = (policy.clone(), inflight.clone());
         tokio::spawn(async move {
             let mut buf = vec![0u8; 4096];
             loop {
                 let Ok((n, from)) = udp.recv_from(&mut buf).await else { continue };
+                let Ok(permit) = sem.clone().try_acquire_owned() else { continue };
                 let (udp, p, pkt) = (udp.clone(), p.clone(), buf[..n].to_vec());
                 tokio::spawn(async move {
+                    let _permit = permit;
                     let snapshot = p.read().unwrap().clone();
                     if let Some(r) = answer(&snapshot, upstream, &pkt).await {
                         let _ = udp.send_to(&r, from).await;
@@ -194,12 +199,14 @@ async fn serve(policy: Shared, port: u16, upstream: SocketAddr) -> anyhow::Resul
                 });
             }
         });
-        let p = policy.clone();
+        let (p, sem) = (policy.clone(), inflight.clone());
         tokio::spawn(async move {
             loop {
                 let Ok((mut s, _)) = tcp.accept().await else { continue };
+                let Ok(permit) = sem.clone().try_acquire_owned() else { continue };
                 let p = p.clone();
                 tokio::spawn(async move {
+                    let _permit = permit;
                     let mut len = [0u8; 2];
                     // ponytail: one query per TCP connection; pipelining if a client ever needs it.
                     let read = async {
@@ -220,6 +227,8 @@ async fn serve(policy: Shared, port: u16, upstream: SocketAddr) -> anyhow::Resul
     }
     Ok(())
 }
+
+const MAX_INFLIGHT: usize = 128;
 
 type Shared = Arc<std::sync::RwLock<Policy>>;
 

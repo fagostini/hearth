@@ -63,14 +63,7 @@ fn load(path: &Path, key: Option<&StateKey>) -> Result<(State, Identity)> {
 }
 
 fn save(path: &Path, st: &State, key: Option<&StateKey>) -> Result<()> {
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, encode(st, key)?)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
-    }
-    std::fs::rename(tmp, path)?;
+    crate::replace_file(path, &encode(st, key)?)?;
     Ok(())
 }
 

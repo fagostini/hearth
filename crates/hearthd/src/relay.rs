@@ -6,7 +6,6 @@ use serde::{Deserialize, Serialize};
 use std::{
     fs,
     io::{BufRead, BufReader},
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -66,10 +65,7 @@ impl Relay {
 
     fn save(&self) -> Result<()> {
         let st = State { identity: b64(&self.identity.to_bytes()), topic: self.topic.clone(), peers: self.peers.clone(), push: self.push.clone() };
-        let tmp = self.path.with_extension("tmp");
-        fs::write(&tmp, serde_json::to_vec_pretty(&st)?)?;
-        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))?;
-        fs::rename(tmp, &self.path)?; // atomic: a crash never leaves half a key file
+        hearth_core::replace_file(&self.path, &serde_json::to_vec_pretty(&st)?)?; // a crash never leaves half a key file
         Ok(())
     }
 
@@ -90,7 +86,6 @@ impl Relay {
         for i in 0..self.peers.len() {
             self.seal_and_send(i, &body);
         }
-        self.save_or_warn();
     }
 
     /// Answer one phone only (replies to its questions). Every post counts against the
@@ -98,7 +93,6 @@ impl Relay {
     pub fn send(&mut self, to: &str, body: Body) {
         if let Some(i) = self.peers.iter().position(|p| p.public == to) {
             self.seal_and_send(i, &body);
-            self.save_or_warn();
         }
     }
 
@@ -106,6 +100,9 @@ impl Relay {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
         match Channel::new(&self.identity, &mut self.peers[i]).and_then(|mut c| c.seal(body.clone(), now)) {
             Ok(env) => {
+                // Counter saved before it leaves: a crash after sending must not make the
+                // next run reuse sequence numbers (the phone would drop those as replays).
+                self.save_or_warn();
                 // Requests also wake a closed app: the same sealed envelope goes to
                 // the phone's push endpoint. Nothing readable leaves the PC.
                 if matches!(body, Body::ExtensionRequest { .. }) {
@@ -155,7 +152,10 @@ impl Relay {
         }
         let peer = self.peers.iter_mut().find(|p| p.public == from)?;
         let res = Channel::new(&self.identity, peer).and_then(|mut c| c.open(text));
-        let _ = self.save();
+        if res.is_ok() {
+            // Only for real messages: anyone can post junk "from" a phone's public key.
+            let _ = self.save();
+        }
         match res {
             Ok(Body::SetPush { endpoint }) => {
                 match endpoint.filter(|e| push_endpoint_ok(e)) {

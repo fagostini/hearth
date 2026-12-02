@@ -19,6 +19,8 @@ const TICK: Duration = Duration::from_secs(15);
 const CHECKPOINT: Duration = Duration::from_secs(30);
 /// After a graceful logout request, how long before TerminateSession.
 const FORCE_AFTER: Duration = Duration::from_secs(10);
+/// Between time requests, so a script can't flood the parent's phone (and the relay's rate limit).
+const ASK_COOLDOWN: Duration = Duration::from_secs(5 * 60);
 
 struct Child {
     user: String,
@@ -37,6 +39,8 @@ struct Child {
     pending: Option<(String, u32, String)>,
     /// Latest answer shown to the child: (counter, text).
     answer: (u32, String),
+    /// When the child last asked, for the cooldown.
+    asked_at: Option<Instant>,
 }
 
 impl Child {
@@ -94,6 +98,7 @@ fn load_child(store: &store::Store, day: &str, r: config::ChildRule, uid: u32) -
         bonus,
         pending: None,
         answer: (0, String::new()),
+        asked_at: None,
     };
     c.set_rules(rules).with_context(|| format!("saved rules for {}", c.user))?;
     Ok(c)
@@ -269,10 +274,14 @@ async fn main() -> anyhow::Result<()> {
                             (_, None) => "Your parent hasn't set up their phone yet.".into(),
                             (Some(_), Some(r)) if r.paired() == 0 => "Your parent hasn't set up their phone yet.".into(),
                             (Some(c), _) if c.pending.is_some() => "You already asked. Waiting for an answer.".into(),
+                            (Some(c), _) if c.asked_at.is_some_and(|t| t.elapsed() < ASK_COOLDOWN) => {
+                                "You asked a few minutes ago. Try again a bit later.".into()
+                            }
                             (Some(c), Some(r)) => {
                                 let id = format!("{}-{}", c.uid, chrono::Utc::now().timestamp());
                                 info!(user = c.user, minutes, "asking parent for more time");
                                 c.pending = Some((id.clone(), minutes, reason.clone()));
+                                c.asked_at = Some(Instant::now());
                                 r.broadcast(hearth_core::Body::ExtensionRequest { id, user: c.user.clone(), minutes, reason });
                                 "Asked. You'll get a notification when your parent answers.".into()
                             }
@@ -335,6 +344,9 @@ async fn main() -> anyhow::Result<()> {
                                 "Your parent said no this time.".to_string()
                             };
                             c.answer = (c.answer.0 + 1, text);
+                        } else {
+                            // Answered after midnight, after a restart, or on another phone.
+                            r.send(&from, hearth_core::Body::Notice { text: "That request had already expired, so nothing changed.".into() });
                         }
                     }
                     _ => {}
@@ -409,6 +421,13 @@ async fn main() -> anyhow::Result<()> {
                     for cg in cgroups {
                         match closing.get(&cg) {
                             None => {
+                                info!(user = c.user, app, "app limit reached, closing");
+                                apps::term(&cg);
+                                closing.insert(cg, now);
+                            }
+                            // Far past the kill time: a new instance reusing the cgroup path
+                            // (D-Bus activated .service), so it gets a SIGTERM first too.
+                            Some(t) if now - *t >= FORCE_AFTER + 2 * TICK => {
                                 info!(user = c.user, app, "app limit reached, closing");
                                 apps::term(&cg);
                                 closing.insert(cg, now);
