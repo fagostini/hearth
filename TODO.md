@@ -11,7 +11,9 @@ State on 2026-11-26: v0.1.2 is released on GitHub (.deb, .rpm, signed APK). Linu
 - [ ] **Child can squat their resolver port.** `40000 + uid % 20000` (`crates/hearthd/src/dns.rs:19`) is unprivileged and in the ephemeral range; a child (or a lingering user service at boot) can bind it first with an unfiltered resolver. Move to ports < 1024 with `AmbientCapabilities=CAP_NET_BIND_SERVICE`, bind all children at start.
 - [ ] **DoH via browser settings.** Known DoH hosts are now blocked in DNS; setup should also install Firefox/Chrome policies: DoH off and locked.
 - [ ] **Per-app limits key on the systemd unit name**, which the child controls (terminal launch, copied `.desktop`, `systemd-run -u`). Also match `/proc/<pid>/exe` and `.flatpak-info`.
-- [ ] **No way to unpair a phone.** A lost phone keeps full control. `hearthd phones` / `hearthd unpair`, rotate the topic.
+- [x] **No way to unpair a phone.** `sudo hearthd phones` / `sudo hearthd unpair <key>`.
+- [ ] Rotate the relay topic on unpair (stops a removed phone posting junk to the relay; remaining phones must be told the new topic, so it needs app support).
+- [ ] Name phones at pairing: they're all "Parent's phone" now, so `hearthd phones` can only tell them apart by key.
 - [ ] **Linger survives logout.** TerminateSession leaves a lingering child's `app.slice` running; also kill it (or `SetUserLinger(uid, false)`).
 
 ## Smaller fixes

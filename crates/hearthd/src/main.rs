@@ -165,6 +165,30 @@ fn has_sudo(user: &str) -> bool {
 }
 
 /// One-time pairing code from the running daemon, shown as a QR code (and as text).
+/// `sudo hearthd phones` / `sudo hearthd unpair <key>`, through the running daemon.
+async fn manage_phones(unpair: Option<String>) -> anyhow::Result<()> {
+    let conn = zbus::Connection::system().await?;
+    let call = |method: &'static str| {
+        conn.call_method(Some("org.hearth.Daemon1"), "/org/hearth/Daemon1", Some("org.hearth.Daemon1"), method, &())
+    };
+    if let Some(key) = unpair {
+        let reply = conn
+            .call_method(Some("org.hearth.Daemon1"), "/org/hearth/Daemon1", Some("org.hearth.Daemon1"), "Unpair", &(key,))
+            .await?;
+        let full: String = reply.body().deserialize()?;
+        println!("Unpaired {full}. That phone can no longer see or change anything on this PC.");
+        return Ok(());
+    }
+    let phones: Vec<(String, String)> = call("ListPhones").await?.body().deserialize()?;
+    if phones.is_empty() {
+        println!("No phones paired. Pair one with: sudo hearthd pair");
+    }
+    for (key, name) in phones {
+        println!("{}  {name}", &key[..12.min(key.len())]);
+    }
+    Ok(())
+}
+
 async fn show_pairing_code(text: bool) -> anyhow::Result<()> {
     let conn = zbus::Connection::system().await?;
     let reply = conn
@@ -188,6 +212,11 @@ async fn main() -> anyhow::Result<()> {
         // `sudo hearthd pair`: ask the running daemon for a one-time code, show it as QR.
         Some("pair") => return show_pairing_code(env::args().any(|a| a == "--text")).await,
         Some("setup") => return setup::run().await,
+        Some("phones") => return manage_phones(None).await,
+        Some("unpair") => match env::args().nth(2) {
+            Some(key) if key.len() >= 4 => return manage_phones(Some(key)).await,
+            _ => anyhow::bail!("usage: sudo hearthd unpair <key> (at least 4 characters, from `hearthd phones`)"),
+        },
         // Unprivileged resolver service: reads only the web rules hearthd hands over, never
         // the config, so a bad or unreadable hearthd.toml can't take DNS away from children.
         Some("dns") => return dns::run(PathBuf::from(env::var("HEARTH_WEB").unwrap_or("/run/hearth/web.json".into()))).await,
@@ -271,6 +300,12 @@ async fn main() -> anyhow::Result<()> {
                 match ev {
                     api::Event::Pair(reply) => {
                         let _ = reply.send(relay.as_mut().map(|r| r.start_pairing()).ok_or_else(|| "no relay configured (set relay = \"https://…\" in hearthd.toml)".to_string()));
+                    }
+                    api::Event::Phones(reply) => {
+                        let _ = reply.send(relay.as_ref().map(|r| r.phones()).unwrap_or_default());
+                    }
+                    api::Event::Unpair { key, reply } => {
+                        let _ = reply.send(relay.as_mut().ok_or_else(|| "no relay configured".to_string()).and_then(|r| r.unpair(&key)));
                     }
                     api::Event::Ask { uid, minutes, reason, reply } => {
                         let msg = match (children.iter_mut().find(|c| c.uid == uid), relay.as_mut()) {

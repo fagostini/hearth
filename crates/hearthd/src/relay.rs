@@ -73,6 +73,30 @@ impl Relay {
         self.peers.len()
     }
 
+    /// Paired phones: (public key, name).
+    pub fn phones(&self) -> Vec<(String, String)> {
+        self.peers.iter().map(|p| (p.public.clone(), p.name.clone())).collect()
+    }
+
+    /// Forget the one phone whose public key starts with `key`. From then on the PC drops
+    /// everything it sends and seals nothing for it, so it can neither read nor command.
+    /// ponytail: the topic stays; rotating it only stops a removed phone posting junk to the
+    /// relay, and would need the remaining phones told the new one.
+    pub fn unpair(&mut self, key: &str) -> Result<String, String> {
+        let hits: Vec<usize> = (0..self.peers.len()).filter(|&i| self.peers[i].public.starts_with(key)).collect();
+        let [i] = hits[..] else {
+            return Err(match hits.len() {
+                0 => format!("no paired phone with key {key}"),
+                _ => format!("{key} matches {} phones, give more of the key", hits.len()),
+            });
+        };
+        let gone = self.peers.remove(i);
+        self.push.remove(&gone.public);
+        self.save().map_err(|e| format!("{e:#}"))?;
+        info!(phone = gone.name, key = &gone.public[..8.min(gone.public.len())], "phone unpaired");
+        Ok(gone.public)
+    }
+
     /// New one-time pairing code (replaces any earlier one). Returns the QR payload.
     pub fn start_pairing(&mut self) -> String {
         let offer = PairOffer::new(&self.identity, &self.url, Some(self.topic.clone()));
@@ -258,5 +282,24 @@ mod tests {
         assert!(super::push_endpoint_ok("https://ntfy.sh/upAbC123?up=1"));
         assert!(!super::push_endpoint_ok("file:///etc/shadow"));
         assert!(!super::push_endpoint_ok("https://x y"));
+    }
+
+    #[test]
+    fn unpair_needs_one_match() {
+        let dir = std::env::temp_dir().join(format!("hearth-unpair-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("relay.json");
+        let mut r = super::Relay::open("https://relay.example", &path).unwrap();
+        let peer = |k: &str| hearth_core::Peer { public: k.into(), name: "p".into(), sent: 0, received: 0, seen: 0 };
+        r.peers = vec![peer("abcd1111"), peer("abcd2222"), peer("ffff0000")];
+        r.push.insert("ffff0000".into(), "https://push.example/x".into());
+        assert!(r.unpair("abcd").unwrap_err().contains("2 phones"));
+        assert!(r.unpair("0000").is_err()); // prefix, not substring
+        assert_eq!(r.unpair("ffff").unwrap(), "ffff0000");
+        assert!(r.push.is_empty());
+        // Persisted: a restart doesn't bring the phone back.
+        let again = super::Relay::open("https://relay.example", &path).unwrap();
+        assert_eq!(again.phones().len(), 2);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
