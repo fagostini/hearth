@@ -11,7 +11,8 @@ use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, UdpSocket},
 };
-use tracing::{info, warn};
+use anyhow::Context;
+use tracing::{error, info, warn};
 
 /// Each child's resolver port. Derived from the UID so the resolver and the firewall
 /// rules agree without sharing state.
@@ -21,6 +22,26 @@ pub fn port(uid: u32) -> u16 {
 
 /// Firefox checks this name and turns its own DNS-over-HTTPS off if it doesn't resolve.
 const DOH_CANARY: &str = "use-application-dns.net";
+
+/// Well-known DNS-over-HTTPS servers. Browsers look these up through system DNS, so blocking
+/// them makes Chrome's "secure DNS" and Firefox's max-protection DoH fall back to us.
+/// ponytail: hand-kept list; browser policies (DoH off, locked) from setup close it fully.
+const DOH_HOSTS: &[&str] = &[
+    "dns.google",
+    "dns.google.com",
+    "cloudflare-dns.com",
+    "one.one.one.one",
+    "dns.quad9.net",
+    "dns.nextdns.io",
+    "doh.opendns.com",
+    "dns.adguard-dns.com",
+    "doh.cleanbrowsing.org",
+    "doh.mullvad.net",
+    "dns.mullvad.net",
+    "doh.dns.sb",
+    "dns.controld.com",
+    "freedns.controld.com",
+];
 
 #[derive(Clone)]
 pub struct Policy {
@@ -80,7 +101,8 @@ fn safesearch(name: &str) -> Option<&'static str> {
 impl Policy {
     pub fn verdict(&self, name: &str) -> Verdict {
         let name = name.trim_end_matches('.').to_ascii_lowercase();
-        if under(&name, DOH_CANARY) || self.block.iter().any(|d| under(&name, d)) {
+        let doh = || DOH_HOSTS.iter().any(|d| under(&name, d));
+        if under(&name, DOH_CANARY) || doh() || self.block.iter().any(|d| under(&name, d)) {
             return Verdict::Block;
         }
         match self.safesearch.then(|| safesearch(&name)).flatten() {
@@ -93,7 +115,9 @@ impl Policy {
 /// Answer one query packet. None = drop (unparseable, or upstream silent).
 async fn answer(policy: &Policy, upstream: SocketAddr, packet: &[u8]) -> Option<Vec<u8>> {
     let query = Message::from_vec(packet).ok()?;
-    let q = query.queries.first()?.clone();
+    // Only the first question is checked, so refuse to forward a packet with more.
+    let [q] = query.queries.as_slice() else { return None };
+    let q = q.clone();
     match policy.verdict(&q.name().to_ascii()) {
         Verdict::Forward => forward(upstream, packet).await,
         Verdict::Block => {
@@ -141,10 +165,21 @@ pub fn upstream(resolv_conf: &str) -> Option<SocketAddr> {
     })
 }
 
+/// Listen on 127.0.0.1 and ::1. A failed ::1 bind (IPv6 turned off) is logged and skipped;
+/// Err only if 127.0.0.1 failed, and then nothing was spawned.
 async fn serve(policy: Shared, port: u16, upstream: SocketAddr) -> anyhow::Result<()> {
     for ip in ["127.0.0.1", "::1"] {
         let addr = SocketAddr::new(ip.parse()?, port);
-        let udp = Arc::new(UdpSocket::bind(addr).await?);
+        let bound = async { Ok::<_, std::io::Error>((UdpSocket::bind(addr).await?, TcpListener::bind(addr).await?)) };
+        let (udp, tcp) = match bound.await {
+            Ok(b) => b,
+            Err(e) if ip == "::1" => {
+                warn!(%addr, %e, "can't listen on IPv6, IPv4 only");
+                continue;
+            }
+            Err(e) => return Err(e).with_context(|| format!("can't listen on {addr}")),
+        };
+        let udp = Arc::new(udp);
         let p = policy.clone();
         tokio::spawn(async move {
             let mut buf = vec![0u8; 4096];
@@ -159,7 +194,6 @@ async fn serve(policy: Shared, port: u16, upstream: SocketAddr) -> anyhow::Resul
                 });
             }
         });
-        let tcp = TcpListener::bind(addr).await?;
         let p = policy.clone();
         tokio::spawn(async move {
             loop {
@@ -193,14 +227,24 @@ type Shared = Arc<std::sync::RwLock<Policy>>;
 /// the phone apply without a restart. Children who lose their web rules keep a listener,
 /// but hearthd stops redirecting their traffic to it.
 pub async fn run(path: PathBuf) -> anyhow::Result<()> {
-    let up = upstream(&std::fs::read_to_string("/etc/resolv.conf")?)
-        .ok_or_else(|| anyhow::anyhow!("no nameserver in /etc/resolv.conf"))?;
+    // At boot NetworkManager may not have written a nameserver yet: wait, don't crash-loop.
+    // ponytail: read once; follow resolv.conf changes if roaming laptops need it.
+    let up = loop {
+        match std::fs::read_to_string("/etc/resolv.conf").ok().as_deref().and_then(upstream) {
+            Some(u) => break u,
+            None => {
+                warn!("no nameserver in /etc/resolv.conf yet, waiting");
+                tokio::time::sleep(Duration::from_secs(5)).await;
+            }
+        }
+    };
     let mut live: HashMap<u32, Shared> = HashMap::new();
     let mut last = None;
     loop {
         match std::fs::read(&path) {
             Ok(bytes) if last.as_ref() != Some(&bytes) => match serde_json::from_slice::<Vec<WebPolicy>>(&bytes) {
                 Ok(list) => {
+                    let mut all_up = true;
                     for w in list {
                         let p = Policy {
                             user: w.user.clone(),
@@ -211,14 +255,22 @@ pub async fn run(path: PathBuf) -> anyhow::Result<()> {
                             Some(shared) => *shared.write().unwrap() = p,
                             None => {
                                 let shared = Arc::new(std::sync::RwLock::new(p));
-                                serve(shared.clone(), port(w.uid), up).await?;
+                                if let Err(e) = serve(shared.clone(), port(w.uid), up).await {
+                                    // One child's taken port mustn't stop the others; retried
+                                    // on the next pass because `last` stays unset.
+                                    error!(user = w.user, uid = w.uid, "{e:#}");
+                                    all_up = false;
+                                    continue;
+                                }
                                 live.insert(w.uid, shared);
                                 info!(user = w.user, uid = w.uid, port = port(w.uid), %up, "resolver listening");
                             }
                         }
                     }
                     info!(children = live.len(), "web rules loaded");
-                    last = Some(bytes);
+                    if all_up {
+                        last = Some(bytes);
+                    }
                 }
                 Err(e) => warn!(%e, "web.json unreadable, keeping old rules"),
             },
@@ -243,6 +295,12 @@ pub fn nft_rules(uids: &[u32]) -> String {
     format!(
         "table inet hearth\ndelete table inet hearth\ntable inet hearth {{\n  chain dns {{\n    type nat hook output priority -100; policy accept;\n{nat}  }}\n  chain block {{\n    type filter hook output priority 0; policy accept;\n{filter}  }}\n}}\n"
     )
+}
+
+/// Is our table still loaded? (False if `nft` itself can't run; re-applying then just warns.)
+pub async fn nft_present() -> bool {
+    let out = tokio::process::Command::new("nft").args(["list", "table", "inet", "hearth"]).output().await;
+    out.is_ok_and(|o| o.status.success())
 }
 
 pub async fn apply_nft(uids: &[u32]) {
@@ -281,6 +339,9 @@ mod tests {
         assert_eq!(v("tiktok.com"), "block");
         assert_eq!(v("nottiktok.com"), "fwd");
         assert_eq!(v("use-application-dns.net."), "block");
+        assert_eq!(v("dns.google"), "block");
+        assert_eq!(v("mozilla.cloudflare-dns.com"), "block");
+        assert_eq!(v("google.com.dns.google.example"), "fwd");
         assert_eq!(v("www.google.com."), "forcesafesearch.google.com");
         assert_eq!(v("www.google.co.uk"), "forcesafesearch.google.com");
         assert_eq!(v("mail.google.com"), "fwd");

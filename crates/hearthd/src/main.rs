@@ -13,7 +13,7 @@ use accounting::{action, capped, counts, outside, remaining, Action};
 use chrono::Datelike;
 use anyhow::Context;
 use std::{collections::HashMap, env, fs, path::PathBuf, time::{Duration, Instant}};
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
 const TICK: Duration = Duration::from_secs(15);
 const CHECKPOINT: Duration = Duration::from_secs(30);
@@ -64,6 +64,49 @@ async fn apply_web(children: &[Child], path: &std::path::Path) {
         warn!(%e, "web rules not written: filtering keeps its old rules");
     }
     dns::apply_nft(&web.iter().map(|w| w.uid).collect::<Vec<_>>()).await;
+}
+
+/// A child's rules (from the database once imported; the TOML only seeds the first run) and
+/// today's usage so far.
+fn load_child(store: &store::Store, day: &str, r: config::ChildRule, uid: u32) -> anyhow::Result<Child> {
+    let rules = match store.load_rules(&r.user)? {
+        Some(saved) => saved,
+        None => {
+            let imported = r.to_rules().with_context(|| format!("rule for {}", r.user))?;
+            store.save_rules(&imported)?;
+            info!(user = r.user, "rules imported from the config file");
+            imported
+        }
+    };
+    let used = Duration::from_secs(store.load(day, uid)?);
+    info!(user = r.user, uid, school_min = rules.school_minutes, weekend_min = rules.weekend_minutes, used_s = used.as_secs(), "child");
+    let app_used = store.load_apps(day, uid)?.into_iter().map(|(a, s)| (a, Duration::from_secs(s))).collect();
+    let bonus = Duration::from_secs(store.load_bonus(day, uid)?);
+    let mut c = Child {
+        user: r.user,
+        uid,
+        days: Default::default(),
+        rules: Default::default(),
+        used,
+        app_limits: HashMap::new(),
+        app_used,
+        over_since: None,
+        bonus,
+        pending: None,
+        answer: (0, String::new()),
+    };
+    c.set_rules(rules).with_context(|| format!("saved rules for {}", c.user))?;
+    Ok(c)
+}
+
+fn save_usage(store: &store::Store, day: &str, children: &[Child]) -> anyhow::Result<()> {
+    for c in children {
+        store.save(day, c.uid, c.used.as_secs())?;
+        for (a, u) in &c.app_used {
+            store.save_app(day, c.uid, a, u.as_secs())?;
+        }
+    }
+    Ok(())
 }
 
 /// The last 7 days per child, for the phone's week view.
@@ -140,6 +183,9 @@ async fn main() -> anyhow::Result<()> {
         // `sudo hearthd pair`: ask the running daemon for a one-time code, show it as QR.
         Some("pair") => return show_pairing_code(env::args().any(|a| a == "--text")).await,
         Some("setup") => return setup::run().await,
+        // Unprivileged resolver service: reads only the web rules hearthd hands over, never
+        // the config, so a bad or unreadable hearthd.toml can't take DNS away from children.
+        Some("dns") => return dns::run(PathBuf::from(env::var("HEARTH_WEB").unwrap_or("/run/hearth/web.json".into()))).await,
         _ => {}
     }
     let config_path = env::var("HEARTH_CONFIG").unwrap_or("/etc/hearth/hearthd.toml".into());
@@ -147,10 +193,6 @@ async fn main() -> anyhow::Result<()> {
 
     let cfg: config::Config = toml::from_str(&fs::read_to_string(&config_path).with_context(|| config_path.clone())?)?;
     let passwd = fs::read_to_string("/etc/passwd")?;
-    if env::args().nth(1).as_deref() == Some("dns") {
-        // Unprivileged resolver service: reads only the web rules hearthd hands over.
-        return dns::run(PathBuf::from(env::var("HEARTH_WEB").unwrap_or("/run/hearth/web.json".into()))).await;
-    }
     let grace = Duration::from_secs(cfg.grace_seconds);
     let group = fs::read_to_string("/etc/group")?;
 
@@ -168,35 +210,11 @@ async fn main() -> anyhow::Result<()> {
             warn!(user = r.user, "admin account, rule ignored");
             continue;
         }
-        // Rules: from the database once imported; the TOML only seeds the first run.
-        let rules = match store.load_rules(&r.user)? {
-            Some(saved) => saved,
-            None => {
-                let imported = r.to_rules().with_context(|| format!("rule for {}", r.user))?;
-                store.save_rules(&imported)?;
-                info!(user = r.user, "rules imported from the config file");
-                imported
-            }
-        };
-        let used = Duration::from_secs(store.load(&day, uid)?);
-        info!(user = r.user, uid, school_min = rules.school_minutes, weekend_min = rules.weekend_minutes, used_s = used.as_secs(), "child");
-        let app_used = store.load_apps(&day, uid)?.into_iter().map(|(a, s)| (a, Duration::from_secs(s))).collect();
-        let bonus = Duration::from_secs(store.load_bonus(&day, uid)?);
-        let mut c = Child {
-            user: r.user,
-            uid,
-            days: Default::default(),
-            rules: Default::default(),
-            used,
-            app_limits: HashMap::new(),
-            app_used,
-            over_since: None,
-            bonus,
-            pending: None,
-            answer: (0, String::new()),
-        };
-        c.set_rules(rules).with_context(|| format!("saved rules for {}", c.user))?;
-        children.push(c);
+        match load_child(&store, &day, r, uid) {
+            Ok(c) => children.push(c),
+            // One broken child mustn't switch limits off for every child.
+            Err(e) => error!("{e:#}: child skipped"),
+        }
     }
     let uids: Vec<u32> = children.iter().map(|c| c.uid).collect();
     let web_path = PathBuf::from(env::var("HEARTH_WEB").unwrap_or("/run/hearth/web.json".into()));
@@ -307,7 +325,9 @@ async fn main() -> anyhow::Result<()> {
                             let text = if approve {
                                 let m = minutes.min(240);
                                 c.bonus += Duration::from_secs(m as u64 * 60);
-                                store.save_bonus(&day, c.uid, c.bonus.as_secs())?;
+                                if let Err(e) = store.save_bonus(&day, c.uid, c.bonus.as_secs()) {
+                                    error!(user = c.user, "{e:#}: extra time applied but not saved");
+                                }
                                 info!(user = c.user, minutes = m, "parent approved more time");
                                 format!("Your parent gave you {m} more minutes.")
                             } else {
@@ -336,14 +356,21 @@ async fn main() -> anyhow::Result<()> {
 
         let new_day = today();
         if new_day != day {
+            if let Err(e) = save_usage(&store, &day, &children) {
+                error!("{e:#}: yesterday's usage not saved");
+            }
             for c in &mut children {
-                store.save(&day, c.uid, c.used.as_secs())?;
-                for (a, u) in &c.app_used {
-                    store.save_app(&day, c.uid, a, u.as_secs())?;
-                }
-                c.used = Duration::ZERO;
-                c.app_used.clear();
-                c.bonus = Duration::ZERO;
+                // Load, don't zero: the clock may have gone back to a day that already has
+                // usage (dual-boot RTC, NTP fix, BIOS clock), and the next save would erase it.
+                let load = || -> anyhow::Result<_> {
+                    let apps = store.load_apps(&new_day, c.uid)?.into_iter().map(|(a, s)| (a, Duration::from_secs(s)));
+                    Ok((store.load(&new_day, c.uid)?, apps.collect(), store.load_bonus(&new_day, c.uid)?))
+                };
+                let (used, apps, bonus) = load().unwrap_or_else(|e| {
+                    error!(user = c.user, "{e:#}: starting the day from zero");
+                    (0, Default::default(), 0)
+                });
+                (c.used, c.app_used, c.bonus) = (Duration::from_secs(used), apps, Duration::from_secs(bonus));
                 c.pending = None;
             }
             day = new_day;
@@ -442,11 +469,14 @@ async fn main() -> anyhow::Result<()> {
 
         // ponytail: no shutdown hook; a crash or stop loses at most one checkpoint (30 s).
         if now - last_save >= CHECKPOINT {
-            for c in &children {
-                store.save(&day, c.uid, c.used.as_secs())?;
-                for (a, u) in &c.app_used {
-                    store.save_app(&day, c.uid, a, u.as_secs())?;
-                }
+            // A full disk or I/O error mustn't stop enforcement: log, keep counting, retry.
+            if let Err(e) = save_usage(&store, &day, &children) {
+                error!("{e:#}: usage not saved, retrying at the next checkpoint");
+            }
+            // `systemctl restart nftables` (flush ruleset) silently drops our table.
+            if children.iter().any(|c| c.rules.web.is_some()) && !dns::nft_present().await {
+                warn!("firewall table gone, putting it back");
+                apply_web(&children, &web_path).await;
             }
             closing.retain(|cg, _| cg.exists());
             last_save = now;

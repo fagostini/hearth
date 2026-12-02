@@ -1,11 +1,13 @@
 [Unit]
 Description=Hearth parental controls daemon
-After=systemd-logind.service hearth-dns.service
+After=systemd-logind.service hearth-dns.service nftables.service firewalld.service
+StartLimitIntervalSec=0
 Wants=hearth-dns.service
 
 [Service]
 ExecStart=/usr/bin/hearthd
 Restart=always
+RestartSec=2s
 StateDirectory=hearth
 StateDirectoryMode=0700
 # web.json for hearth-dns (unprivileged), see dns.rs

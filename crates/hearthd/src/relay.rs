@@ -191,18 +191,22 @@ impl Relay {
                 #[serde(default)]
                 message: String,
             }
-            let mut since: Option<String> = None;
+            // After a restart, catch up on what the phones sent while the PC was off; anything
+            // already handled is rejected by the saved sequence numbers.
+            let mut since = "12h".to_string();
             let mut backoff = 1;
             loop {
-                let u = match &since { Some(id) => format!("{url}?since={id}"), None => url.clone() };
-                match ureq::get(&u).call() {
+                // Bounded so a half-open connection (suspend, network change) can't hang here
+                // forever: the stream is reopened from `since` every few minutes.
+                let req = ureq::get(format!("{url}?since={since}")).config().timeout_connect(Some(Duration::from_secs(10)));
+                match req.timeout_recv_body(Some(STREAM_MAX)).build().call() {
                     Ok(resp) => {
                         backoff = 1;
                         for line in BufReader::new(resp.into_body().into_reader()).lines() {
                             let Ok(line) = line else { break };
                             if let Ok(ev) = serde_json::from_str::<Event>(&line) {
                                 if ev.event == "message" {
-                                    since = Some(ev.id);
+                                    since = ev.id;
                                     if tx.send(ev.message).is_err() {
                                         return;
                                     }
@@ -219,6 +223,9 @@ impl Relay {
     }
 }
 
+/// Longest a relay subscription stays open before it's reopened (ntfy keepalives are 45 s).
+pub const STREAM_MAX: Duration = Duration::from_secs(5 * 60);
+
 /// A UnifiedPush endpoint is a plain http(s) URL chosen by the phone's distributor.
 /// Only a paired (authenticated) phone can set one.
 /// ponytail: no private-address filtering; a paired parent is trusted not to aim the
@@ -229,7 +236,7 @@ fn push_endpoint_ok(e: &str) -> bool {
 
 fn post(url: String, body: String) {
     std::thread::spawn(move || {
-        if let Err(e) = ureq::post(&url).send(body) {
+        if let Err(e) = ureq::post(&url).config().timeout_global(Some(Duration::from_secs(15))).build().send(body) {
             warn!(%e, "push wake-up failed");
         }
     });
@@ -238,7 +245,7 @@ fn post(url: String, body: String) {
 fn publish(url: &str, topic: &str, body: String) {
     let u = format!("{url}/{topic}");
     std::thread::spawn(move || {
-        if let Err(e) = ureq::post(&u).send(body) {
+        if let Err(e) = ureq::post(&u).config().timeout_global(Some(Duration::from_secs(15))).build().send(body) {
             warn!(%e, "relay publish failed");
         }
     });

@@ -1,10 +1,13 @@
 [Unit]
 Description=Hearth filtering DNS resolver
 Before=hearthd.service
+# Never give up: children's DNS is redirected here.
+StartLimitIntervalSec=0
 
 [Service]
 ExecStart=/usr/bin/hearthd dns
 Restart=always
+RestartSec=2s
 DynamicUser=yes
 ProtectSystem=strict
 ProtectHome=yes

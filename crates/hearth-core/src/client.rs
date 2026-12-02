@@ -175,7 +175,9 @@ pub fn listen(path: &Path, key: Option<&StateKey>, mut on_message: impl FnMut(Bo
         // Never without `since`: replies the PC sends before this connection opens (a fresh
         // pairing asks for everything at once) would be lost. Old ones fail to open and drop.
         let url = format!("{relay}/{topic}/json?since={}", since.as_deref().unwrap_or("12h"));
-        match ureq::get(&url).config().timeout_connect(Some(Duration::from_secs(10))).build().call() {
+        // Bounded: a half-open connection would otherwise keep showing "Online" forever.
+        let req = ureq::get(&url).config().timeout_connect(Some(Duration::from_secs(10)));
+        match req.timeout_recv_body(Some(Duration::from_secs(5 * 60))).build().call() {
             Ok(resp) => {
                 backoff = 1;
                 on_link(None);

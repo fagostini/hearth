@@ -102,7 +102,7 @@ pub struct DayUse {
     pub used_s: i64,
     /// Extra time a parent approved that day.
     pub extra_s: i64,
-    /// The day's limit from the rules (without extra time); 0 = none.
+    /// The day's limit from the rules (without extra time); 0 = no screen time at all.
     pub limit_s: i64,
 }
 
