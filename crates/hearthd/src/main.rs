@@ -219,6 +219,8 @@ async fn main() -> anyhow::Result<()> {
         // `sudo hearthd pair`: ask the running daemon for a one-time code, show it as QR.
         Some("pair") => return show_pairing_code(env::args().any(|a| a == "--text")).await,
         Some("setup") => return setup::run().await,
+        // For PCs set up before setup offered it.
+        Some("browser-policies") => return setup::browser_policies(),
         Some("phones") => return manage_phones(None).await,
         Some("unpair") => match env::args().nth(2) {
             Some(key) if key.len() >= 4 => return manage_phones(Some(key)).await,

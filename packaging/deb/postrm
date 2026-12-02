@@ -1,6 +1,14 @@
 #!/bin/sh
 set -e
 #DEBHELPER#
+if [ "$1" = remove ] || [ "$1" = purge ]; then
+    # Browser policies from `hearthd setup`: ours removed, Firefox's file put back as it was.
+    rm -f /etc/opt/chrome/policies/managed/hearth.json /etc/chromium/policies/managed/hearth.json \
+        /etc/chromium-browser/policies/managed/hearth.json /etc/brave/policies/managed/hearth.json \
+        /etc/opt/edge/policies/managed/hearth.json
+    [ ! -f /etc/firefox/policies/policies.json.hearth-backup ] || \
+        mv /etc/firefox/policies/policies.json.hearth-backup /etc/firefox/policies/policies.json || true
+fi
 # Purge: the config (written by `hearthd setup`) and the usage history and pairings.
 if [ "$1" = purge ]; then
     rm -rf /etc/hearth /var/lib/hearth

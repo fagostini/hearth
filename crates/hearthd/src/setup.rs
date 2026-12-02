@@ -13,6 +13,17 @@ use std::{
 
 const CONFIG: &str = "/etc/hearth/hearthd.toml";
 const NSSWITCH: &str = "/etc/nsswitch.conf";
+const FIREFOX_POLICIES: &str = "/etc/firefox/policies/policies.json";
+/// Managed-policy folders of Chrome-family browsers (deb/rpm, and Ubuntu's snap Chromium).
+/// We write our own `hearth.json` in each; packaging removes it on uninstall.
+/// ponytail: Flatpak browsers read policies elsewhere; not covered.
+pub const CHROMIUM_POLICY_DIRS: &[&str] = &[
+    "/etc/opt/chrome/policies/managed",
+    "/etc/chromium/policies/managed",
+    "/etc/chromium-browser/policies/managed",
+    "/etc/brave/policies/managed",
+    "/etc/opt/edge/policies/managed",
+];
 
 struct Child {
     user: String,
@@ -72,6 +83,7 @@ pub async fn run() -> anyhow::Result<()> {
 
     if children.iter().any(|c| c.safesearch) {
         fix_nss_resolve()?;
+        browser_policies()?;
     }
 
     fs::create_dir_all("/etc/hearth")?;
@@ -210,6 +222,43 @@ fn fix_nss_resolve() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Browsers' own DNS-over-HTTPS goes around Hearth's resolver. A locked policy turns it off,
+/// and the child (no admin rights) can't change files in /etc.
+pub fn browser_policies() -> anyhow::Result<()> {
+    println!("\nBrowsers can send their own encrypted DNS (\"secure DNS\"), which skips web filtering.");
+    if !yes("Turn it off in Firefox and Chrome-based browsers? (applies to everyone on this PC)", true)? {
+        println!("Not changed: a child could turn on secure DNS in a browser to get around filtering.");
+        return Ok(());
+    }
+    for dir in CHROMIUM_POLICY_DIRS {
+        fs::create_dir_all(dir)?;
+        fs::write(Path::new(dir).join("hearth.json"), "{\"DnsOverHttpsMode\": \"off\"}\n")?;
+    }
+    let existing = fs::read_to_string(FIREFOX_POLICIES).ok();
+    let merged = with_firefox_doh_off(existing.as_deref())?;
+    fs::create_dir_all(Path::new(FIREFOX_POLICIES).parent().unwrap())?;
+    // Uninstalling puts the backup back; an empty policy set if there was no file before.
+    // Not overwritten on a second setup run, so it stays the pre-Hearth original.
+    let backup = format!("{FIREFOX_POLICIES}.hearth-backup");
+    if !Path::new(&backup).exists() {
+        fs::write(&backup, existing.as_deref().unwrap_or("{}\n"))?;
+    }
+    fs::write(FIREFOX_POLICIES, merged)?;
+    println!("Done. Restart any open browser for it to apply.");
+    Ok(())
+}
+
+/// Firefox reads one policies.json: keep whatever an admin already put there.
+fn with_firefox_doh_off(existing: Option<&str>) -> anyhow::Result<String> {
+    let mut v: serde_json::Value = match existing {
+        Some(t) => serde_json::from_str(t).context("existing Firefox policies.json isn't valid JSON")?,
+        None => serde_json::json!({}),
+    };
+    anyhow::ensure!(v.is_object() && v.get("policies").is_none_or(|p| p.is_object()), "unexpected Firefox policies.json layout");
+    v["policies"]["DNSOverHTTPS"] = serde_json::json!({ "Enabled": false, "Locked": true });
+    Ok(serde_json::to_string_pretty(&v)? + "\n")
+}
+
 /// The file without `resolve` (and its `[...]` action) on the hosts line, with `dns`
 /// present. None if there's nothing to change.
 fn without_nss_resolve(text: &str) -> Option<String> {
@@ -310,6 +359,18 @@ fn number(prompt: &str, default: u32) -> anyhow::Result<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn firefox_policy_merge() {
+        let fresh: serde_json::Value = serde_json::from_str(&super::with_firefox_doh_off(None).unwrap()).unwrap();
+        assert_eq!(fresh["policies"]["DNSOverHTTPS"]["Locked"], true);
+        let kept = super::with_firefox_doh_off(Some(r#"{"policies":{"DisableTelemetry":true}}"#)).unwrap();
+        let kept: serde_json::Value = serde_json::from_str(&kept).unwrap();
+        assert_eq!(kept["policies"]["DisableTelemetry"], true);
+        assert_eq!(kept["policies"]["DNSOverHTTPS"]["Enabled"], false);
+        assert!(super::with_firefox_doh_off(Some("[1]")).is_err());
+        assert!(super::with_firefox_doh_off(Some("not json")).is_err());
+    }
 
     #[test]
     fn nss_resolve_removed() {

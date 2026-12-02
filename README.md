@@ -58,6 +58,8 @@ sudo hearthd setup
 
 The PC and the phone pair once with a QR code. After that they exchange messages through an [ntfy](https://ntfy.sh) relay (ntfy.sh by default, or your own). Messages are encrypted end to end (X25519 + XChaCha20-Poly1305), so the relay sees only sealed envelopes, never names, times or requests. Notifications reach a closed app through [UnifiedPush](https://unifiedpush.org) (for example the ntfy app); the app also checks hourly in the background, and you can pull down on Today to refresh.
 
+Web filtering works through DNS, so setup also turns off browsers' own encrypted DNS ("secure DNS") in Firefox and Chrome-based browsers. Set up before this existed? Run `sudo hearthd browser-policies`. Flatpak browsers aren't covered yet.
+
 Lost a phone? `sudo hearthd phones` lists the paired ones; `sudo hearthd unpair <key>` removes one, after which it can neither see nor change anything on the PC.
 
 Each child needs their own Linux account, without admin rights.
