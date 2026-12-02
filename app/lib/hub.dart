@@ -163,12 +163,29 @@ class Hub extends ChangeNotifier {
         if (this.children == null) {
           debugPrint('hearth: first status after ${DateTime.now().difference(_started).inMilliseconds} ms');
         }
-        this.children = [for (final (i, k) in children.indexed) _child(i, k)];
+        _statusUsers = [for (final k in children) k.user];
+        this.children = [for (final k in children) _child(paletteFor(k.user), k)];
         _statusAt = DateTime.now();
         problem = null;
+        // Keep open requests in step: today's usage and lock state, and drop yesterday's (the PC
+        // forgets unanswered requests at midnight).
+        requests
+          ..removeWhere((r) => !_fromToday(r.id))
+          ..setAll(0, [
+            for (final r in requests)
+              TimeRequest(
+                id: r.id,
+                child: this.children!.where((c) => c.name == r.child.name).firstOrNull ?? r.child,
+                minutes: r.minutes,
+                reason: r.reason,
+                lockedAt: r.lockedAt,
+                bedtime: r.bedtime,
+              ),
+          ]);
       case rust.Msg_Request(:final id, :final user, :final minutes, :final reason):
         problem = null;
-        final kid = children?.where((c) => c.name == _display(user)).firstOrNull ?? _child(0, null, name: user);
+        if (!_fromToday(id)) break;
+        final kid = children?.where((c) => c.name == _display(user)).firstOrNull ?? _child(paletteFor(user), null, name: user);
         requests.removeWhere((r) => r.id == id);
         requests.insert(
           0,
@@ -204,6 +221,12 @@ class Hub extends ChangeNotifier {
       stateKey = k;
     }
     await rust.pair(statePath: statePath, stateKey: stateKey, qr: code, phoneName: "Parent's phone");
+    // Possibly a different PC: nothing from the old one may linger.
+    children = null;
+    rules.clear();
+    history.clear();
+    requests.clear();
+    _statusUsers = [];
     start();
     notifyListeners();
   }
@@ -224,9 +247,12 @@ class Hub extends ChangeNotifier {
     }
   }
 
-  /// Colour set for a child, stable across screens: by position in the PC's list.
+  List<String> _statusUsers = [];
+
+  /// Colour set for a child, the same on every screen: by position in the PC's list (rules
+  /// and status come in the same order; whichever arrived first).
   (Color, Color, Color) paletteFor(String user) {
-    final i = rules.keys.toList().indexOf(user);
+    final i = (rules.isNotEmpty ? rules.keys.toList() : _statusUsers).indexOf(user);
     return palette[(i < 0 ? 0 : i) % palette.length];
   }
 
@@ -245,8 +271,15 @@ class Hub extends ChangeNotifier {
     super.dispose();
   }
 
-  static Child _child(int i, rust.Kid? k, {String? name}) {
-    final p = palette[i % palette.length];
+  /// Request ids are "uid-unixtime" (hearthd); unparseable ones are kept.
+  static bool _fromToday(String id) {
+    final secs = int.tryParse(id.split('-').last);
+    if (secs == null) return true;
+    final at = DateTime.fromMillisecondsSinceEpoch(secs * 1000), now = DateTime.now();
+    return at.year == now.year && at.month == now.month && at.day == now.day;
+  }
+
+  static Child _child((Color, Color, Color) p, rust.Kid? k, {String? name}) {
     final used = (k?.usedS.toInt() ?? 0) ~/ 60;
     final leftS = k?.leftS.toInt() ?? -1;
     // leftS < 0: the PC has no rule for this child yet. A limit of 0 is "no time at all".
@@ -262,7 +295,8 @@ class Hub extends ChangeNotifier {
       limitMin: limit,
       locked: over,
       note: unlimited ? '${hm(used)} used · no limit' : '${hm(used)} of ${hm(limit)} used',
-      pill: over ? 'Limit reached' : (unlimited ? 'No limit' : '${hm(limit - used)} left'),
+      // "over" is also outside allowed hours, so not "Limit reached".
+      pill: over ? 'Locked' : (unlimited ? 'No limit' : '${hm(limit - used)} left'),
     );
   }
 

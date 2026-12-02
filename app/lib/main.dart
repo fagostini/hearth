@@ -11,7 +11,25 @@ Hub? hub;
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await RustLib.init();
-  final h = hub = await Hub.open();
+  final Hub h;
+  try {
+    h = hub = await Hub.open();
+  } catch (e) {
+    // Secure storage unreadable (e.g. a keystore glitch): say so instead of a blank screen.
+    runApp(
+      MaterialApp(
+        home: Scaffold(
+          body: SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Text("Hearth couldn't open its secure storage. Close the app and open it again.\n\n($e)"),
+            ),
+          ),
+        ),
+      ),
+    );
+    return;
+  }
   runApp(const HearthApp());
   await Push.start(h);
 }

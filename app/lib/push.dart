@@ -113,8 +113,14 @@ class Push {
 
   static Future<void> _register(Hub hub) async {
     if (!available || !hub.paired || _registered) return;
-    _registered = true;
-    await UnifiedPush.register();
+    _registered = true; // set first: hub changes call this again while it's still running
+    try {
+      await UnifiedPush.register();
+    } catch (e) {
+      _registered = false; // retried on the next hub change
+      debugPrint('hearth: push registration failed: $e');
+      return;
+    }
     await _notes
         .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
         ?.requestNotificationsPermission();

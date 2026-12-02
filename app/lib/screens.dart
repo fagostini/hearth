@@ -233,7 +233,7 @@ class TodayScreen extends StatelessWidget {
     // shows nothing rather than sample children someone could mistake for real.
     final demo = h == null || !h.paired;
     final kids = live ? h!.children! : (demo ? Demo.children : <Child>[]);
-    final req = h != null && h.paired ? h.requests.firstOrNull : Demo.request;
+    final reqs = h != null && h.paired ? h.requests : [Demo.request];
     final stale = h?.staleSince;
     final list = ListView(
       // Always scrollable, so pull-to-refresh works when the list is short.
@@ -290,7 +290,7 @@ class TodayScreen extends StatelessWidget {
             ),
           ),
         ],
-        if (req != null) ...[const SizedBox(height: 18), _RequestCard(req: req)],
+        for (final req in reqs) ...[const SizedBox(height: 18), _RequestCard(req: req)],
         const SizedBox(height: 18),
         if (h != null && h.paired && !live) ...[
           Panel(
@@ -1104,6 +1104,7 @@ class _RulesScreenState extends State<RulesScreen> {
   int who = 0;
   final Map<String, rust.Rules> drafts = {}; // edits not yet confirmed by the PC
   Timer? debounce;
+  final Map<String, rust.WebRule> _lastWeb = {}; // web rules switched off this session
   Hub? _hub; // for flushing unsent edits when the screen goes away
   String? saving; // user whose edit is waiting to be sent
   final List<rust.Rules> demo = [..._demoRules];
@@ -1249,8 +1250,16 @@ class _RulesScreenState extends State<RulesScreen> {
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             value: r.web != null,
-            onChanged: (on) =>
-                _edit(h, _copy(r, web: () => on ? rust.WebRule(safesearch: true, block: const []) : null)),
+            onChanged: (on) {
+              // Off sends no web rule to the PC; keep the list here so turning it back on
+              // doesn't lose every blocked site. ponytail: in memory only (lost on app restart).
+              if (!on) {
+                if (r.web != null) _lastWeb[r.user] = r.web!;
+                return _edit(h, _copy(r, web: () => null));
+              }
+              final back = _lastWeb.remove(r.user) ?? rust.WebRule(safesearch: true, block: const []);
+              _edit(h, _copy(r, web: () => back));
+            },
             activeTrackColor: const Color(0xFF1F9A8A),
             title: Text('Filter websites', style: body(15)),
             subtitle: Text('Blocks sites below and secure DNS tricks', style: body(12, color: C.muted)),
@@ -1442,7 +1451,9 @@ class _RulesScreenState extends State<RulesScreen> {
 
   /// Tap to change: pick a start and an end, or clear to allow any time.
   Widget _window(String label, String? window, Color color, ValueChanged<String?> set) {
-    final parts = window?.split('-');
+    var parts = window?.split('-');
+    // From the PC, but don't let one malformed value take the whole screen down.
+    if (parts != null && (parts.length != 2 || !parts.every(RegExp(r'^\d{1,2}:\d{2}$').hasMatch))) parts = null;
     final from = parts == null ? 0.0 : _hours(parts[0]), to = parts == null ? 24.0 : _hours(parts[1]);
     return InkWell(
       borderRadius: BorderRadius.circular(8),
@@ -1553,6 +1564,9 @@ class _PairScreenState extends State<PairScreen> with SingleTickerProviderStateM
       if (mounted) {
         setState(() => error = pairingError(code, e));
       }
+      // Allow the same code again after a pause (the error may have been the network), without
+      // retrying it every camera frame.
+      Future.delayed(const Duration(seconds: 5), () => tried = null);
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -1699,6 +1713,7 @@ String pairingError(String code, Object e) {
 Future<void> _typeCode(BuildContext context) async {
   final field = TextEditingController();
   String? error;
+  var busy = false;
   await showDialog<void>(
     context: context,
     builder: (ctx) => StatefulBuilder(
@@ -1718,17 +1733,23 @@ Future<void> _typeCode(BuildContext context) async {
         actions: [
           TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancel')),
           FilledButton(
-            onPressed: () async {
-              final h = hub;
-              if (h == null) return Navigator.of(ctx).pop();
-              try {
-                await h.pair(field.text);
-                if (ctx.mounted) Navigator.of(ctx).pop();
-                if (context.mounted && Navigator.of(context).canPop()) Navigator.of(context).pop();
-              } catch (e) {
-                set(() => error = pairingError(field.text, e));
-              }
-            },
+            // One attempt at a time: a code works once, so a double tap would fail the second.
+            onPressed: busy
+                ? null
+                : () async {
+                    final h = hub;
+                    if (h == null) return Navigator.of(ctx).pop();
+                    set(() => busy = true);
+                    try {
+                      await h.pair(field.text);
+                      if (ctx.mounted) Navigator.of(ctx).pop();
+                      if (context.mounted && Navigator.of(context).canPop()) Navigator.of(context).pop();
+                    } catch (e) {
+                      if (ctx.mounted) set(() => error = pairingError(field.text, e));
+                    } finally {
+                      if (ctx.mounted) set(() => busy = false);
+                    }
+                  },
             child: const Text('Pair'),
           ),
         ],

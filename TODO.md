@@ -16,20 +16,23 @@ State on 2026-11-26: v0.1.2 is released on GitHub (.deb, .rpm, signed APK). Linu
 ## Smaller fixes
 
 Daemon:
-- [ ] Time requests: no cooldown (`hearth-agent --ask` loop spams the parent and eats the relay rate limit); an answer to an expired request is dropped silently (reply with a Notice).
-- [ ] `relay.rs`: save the message counter before publishing; `sync_all` before rename (also `hearth-core/src/client.rs`); only `save()` after a message decrypts.
-- [ ] DNS: cap in-flight queries (~256); hearth-dns reads `/etc/resolv.conf` once (roaming laptops keep the old server).
-- [ ] App reopened within 30 s of being closed is SIGKILLed with no SIGTERM: prune `closing` when the cgroup leaves `running()`.
+- [x] Time requests: no cooldown (`hearth-agent --ask` loop spams the parent and eats the relay rate limit); an answer to an expired request is dropped silently (reply with a Notice).
+- [x] `relay.rs`: save the message counter before publishing; `sync_all` before rename (also `hearth-core/src/client.rs`); only `save()` after a message decrypts.
+- [x] DNS: cap in-flight queries (128 per child).
+- [ ] hearth-dns reads `/etc/resolv.conf` once (roaming laptops keep the old server).
+- [x] App reopened within 30 s of being closed is SIGKILLed with no SIGTERM: prune `closing` when the cgroup leaves `running()`.
 - [ ] Pairing is saved before the PC confirms; wait for its first Status.
 
 App:
-- [ ] Turning "Filter websites" off discards the block list (`app/lib/screens.dart`, `web: null`). Keep it, or confirm/Undo.
-- [ ] Requests: never expire, only the first is shown, a request before any status shows "USED 0 min".
-- [ ] "Limit reached" pill also shows when outside allowed hours; send the reason in `Kid`.
-- [ ] Pairing: clear `tried` after a failed scan; busy guard on the type-code "Pair" button; "Pair again" must clear children/rules/history/requests.
-- [ ] `Hub.open()` failure before `runApp` gives a blank screen; `int.parse` on a malformed window crashes Rules.
-- [ ] Today colours children by status order, Week/Rules by rules order: use `paletteFor` everywhere.
-- [ ] Push: `_registered = true` before `register()` succeeds; background poll can steal a request from the visible app.
+- [x] Turning "Filter websites" off discards the block list (`app/lib/screens.dart`, `web: null`). Keep it, or confirm/Undo.
+- [x] Requests: never expire, only the first is shown, a request before any status shows "USED 0 min" (refreshed on the next status).
+- [x] "Limit reached" pill also shows when outside allowed hours (now "Locked").
+- [ ] Say why a child is locked (limit vs. hours): send the reason in `Kid`.
+- [x] Pairing: clear `tried` after a failed scan; busy guard on the type-code "Pair" button; "Pair again" must clear children/rules/history/requests.
+- [x] `Hub.open()` failure before `runApp` gives a blank screen; `int.parse` on a malformed window crashes Rules.
+- [x] Today colours children by status order, Week/Rules by rules order: use `paletteFor` everywhere.
+- [x] Push: `_registered = true` before `register()` succeeds.
+- [ ] Push: the background poll can steal a request from the visible app (needs a phone to check).
 
 UI/UX:
 - [ ] Request and Pair screens don't scroll: buttons unreachable at large text sizes.
