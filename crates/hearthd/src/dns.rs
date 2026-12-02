@@ -177,7 +177,7 @@ pub fn upstream(resolv_conf: &str) -> Option<SocketAddr> {
 
 /// Listen on 127.0.0.1 and ::1. A failed ::1 bind (IPv6 turned off) is logged and skipped;
 /// Err only if 127.0.0.1 failed, and then nothing was spawned.
-async fn serve(policy: Shared, port: u16, upstream: SocketAddr) -> anyhow::Result<()> {
+async fn serve(policy: Shared, port: u16) -> anyhow::Result<()> {
     // Per child: a flood of queries is dropped instead of using up the service's file
     // descriptors, which would break filtering for every child.
     let inflight = Arc::new(tokio::sync::Semaphore::new(MAX_INFLIGHT));
@@ -203,7 +203,7 @@ async fn serve(policy: Shared, port: u16, upstream: SocketAddr) -> anyhow::Resul
                 tokio::spawn(async move {
                     let _permit = permit;
                     let snapshot = p.read().unwrap().clone();
-                    if let Some(r) = answer(&snapshot, upstream, &pkt).await {
+                    if let Some(r) = answer(&snapshot, current_upstream(), &pkt).await {
                         let _ = udp.send_to(&r, from).await;
                     }
                 });
@@ -227,7 +227,7 @@ async fn serve(policy: Shared, port: u16, upstream: SocketAddr) -> anyhow::Resul
                     };
                     let Ok(Ok(pkt)) = tokio::time::timeout(Duration::from_secs(5), read).await else { return };
                     let snapshot = p.read().unwrap().clone();
-                    if let Some(r) = answer(&snapshot, upstream, &pkt).await {
+                    if let Some(r) = answer(&snapshot, current_upstream(), &pkt).await {
                         let _ = s.write_all(&(r.len() as u16).to_be_bytes()).await;
                         let _ = s.write_all(&r).await;
                     }
@@ -240,6 +240,15 @@ async fn serve(policy: Shared, port: u16, upstream: SocketAddr) -> anyhow::Resul
 
 const MAX_INFLIGHT: usize = 128;
 
+/// Where queries go: the system's nameserver from resolv.conf, re-read every few seconds.
+/// One per process (hearth-dns serves every child), so a static is enough.
+static UPSTREAM: std::sync::RwLock<SocketAddr> =
+    std::sync::RwLock::new(SocketAddr::V4(std::net::SocketAddrV4::new(std::net::Ipv4Addr::new(127, 0, 0, 53), 53)));
+
+fn current_upstream() -> SocketAddr {
+    *UPSTREAM.read().unwrap()
+}
+
 type Shared = Arc<std::sync::RwLock<Policy>>;
 
 /// Serve every child in hearthd's web.json; re-read it every 3 s so rule changes from
@@ -247,7 +256,6 @@ type Shared = Arc<std::sync::RwLock<Policy>>;
 /// but hearthd stops redirecting their traffic to it.
 pub async fn run(path: PathBuf) -> anyhow::Result<()> {
     // At boot NetworkManager may not have written a nameserver yet: wait, don't crash-loop.
-    // ponytail: read once; follow resolv.conf changes if roaming laptops need it.
     let up = loop {
         match std::fs::read_to_string("/etc/resolv.conf").ok().as_deref().and_then(upstream) {
             Some(u) => break u,
@@ -257,6 +265,8 @@ pub async fn run(path: PathBuf) -> anyhow::Result<()> {
             }
         }
     };
+    *UPSTREAM.write().unwrap() = up;
+    info!(%up, "forwarding to");
     // By (uid, port): a child whose port moved (children added or removed) gets a new listener.
     // ponytail: the old one stays bound until hearth-dns restarts; harmless, nothing is sent there.
     let mut live: HashMap<(u32, u16), Shared> = HashMap::new();
@@ -276,7 +286,7 @@ pub async fn run(path: PathBuf) -> anyhow::Result<()> {
                             Some(shared) => *shared.write().unwrap() = p,
                             None => {
                                 let shared = Arc::new(std::sync::RwLock::new(p));
-                                if let Err(e) = serve(shared.clone(), w.port, up).await {
+                                if let Err(e) = serve(shared.clone(), w.port).await {
                                     // One child's taken port mustn't stop the others; retried
                                     // on the next pass because `last` stays unset.
                                     error!(user = w.user, uid = w.uid, "{e:#}");
@@ -284,7 +294,7 @@ pub async fn run(path: PathBuf) -> anyhow::Result<()> {
                                     continue;
                                 }
                                 live.insert((w.uid, w.port), shared);
-                                info!(user = w.user, uid = w.uid, port = w.port, %up, "resolver listening");
+                                info!(user = w.user, uid = w.uid, port = w.port, "resolver listening");
                             }
                         }
                     }
@@ -298,6 +308,13 @@ pub async fn run(path: PathBuf) -> anyhow::Result<()> {
             Ok(_) => {}
             Err(_) if last.is_none() => {} // hearthd hasn't written it yet
             Err(e) => warn!(%e, "web.json missing, keeping old rules"),
+        }
+        // Follow network changes (a laptop moving between home and school Wi-Fi).
+        if let Some(new) = std::fs::read_to_string("/etc/resolv.conf").ok().as_deref().and_then(upstream)
+            && new != current_upstream()
+        {
+            info!(%new, "nameserver changed, forwarding there now");
+            *UPSTREAM.write().unwrap() = new;
         }
         tokio::time::sleep(Duration::from_secs(3)).await;
     }

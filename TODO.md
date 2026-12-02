@@ -23,7 +23,7 @@ Daemon:
 - [x] Time requests: no cooldown (`hearth-agent --ask` loop spams the parent and eats the relay rate limit); an answer to an expired request is dropped silently (reply with a Notice).
 - [x] `relay.rs`: save the message counter before publishing; `sync_all` before rename (also `hearth-core/src/client.rs`); only `save()` after a message decrypts.
 - [x] DNS: cap in-flight queries (128 per child).
-- [ ] hearth-dns reads `/etc/resolv.conf` once (roaming laptops keep the old server).
+- [x] hearth-dns re-reads `/etc/resolv.conf` every 3 s, so roaming laptops follow the new nameserver.
 - [x] App reopened within 30 s of being closed is SIGKILLed with no SIGTERM: prune `closing` when the cgroup leaves `running()`.
 - [ ] Pairing is saved before the PC confirms; wait for its first Status.
 
