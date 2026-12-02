@@ -259,10 +259,10 @@ async fn main() -> anyhow::Result<()> {
     }
     let uids: Vec<u32> = children.iter().map(|c| c.uid).collect();
     // Our resolver ports are only safe from children while they're privileged.
-    if let Ok(start) = fs::read_to_string("/proc/sys/net/ipv4/ip_unprivileged_port_start") {
-        if start.trim().parse::<u16>().is_ok_and(|s| s <= *dns::PORTS.end()) {
-            warn!(start = start.trim(), "net.ipv4.ip_unprivileged_port_start lets any user take a resolver port: a child could bypass web filtering");
-        }
+    if let Ok(start) = fs::read_to_string("/proc/sys/net/ipv4/ip_unprivileged_port_start")
+        && start.trim().parse::<u16>().is_ok_and(|s| s <= *dns::PORTS.end())
+    {
+        warn!(start = start.trim(), "net.ipv4.ip_unprivileged_port_start lets any user take a resolver port: a child could bypass web filtering");
     }
     let web_path = PathBuf::from(env::var("HEARTH_WEB").unwrap_or("/run/hearth/web.json".into()));
     apply_web(&children, &web_path).await;
