@@ -126,11 +126,20 @@ class _ShellState extends State<Shell> {
     return _tabs();
   }
 
+  /// Pull down to ask the PC for everything again (Today has its own, with a result message).
+  Widget _pull(Widget screen) {
+    final h = hub;
+    return h == null ? screen : RefreshIndicator(onRefresh: () => h.refresh(), child: screen);
+  }
+
   Widget _tabs() {
     return Scaffold(
       body: SafeArea(
         bottom: false,
-        child: IndexedStack(index: tab, children: const [TodayScreen(), WeekScreen(), RulesScreen()]),
+        child: IndexedStack(
+          index: tab,
+          children: [const TodayScreen(), _pull(const WeekScreen()), _pull(const RulesScreen())],
+        ),
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: tab,

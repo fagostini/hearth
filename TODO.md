@@ -39,12 +39,12 @@ App:
 - [ ] Push: the background poll can steal a request from the visible app (needs a phone to check).
 
 UI/UX:
-- [ ] Request and Pair screens don't scroll: buttons unreachable at large text sizes.
-- [ ] "Saved on the family PC" means "sent"; switch to "Saved" on the PC's `Rules` echo.
-- [ ] Undo for unblocking a site, removing an app limit, clearing a window (now a hidden long-press).
-- [ ] Request screen: the child's asked amount as the first chip.
-- [ ] Accessibility: 36 dp child switch (want 48), 10 pt chart labels, chart semantics label without limits.
-- [ ] Pull-to-refresh on Week and Rules; "Waiting for the PC" with a Retry after ~10 s.
+- [x] Request and Pair screens don't scroll: buttons unreachable at large text sizes.
+- [x] "Saved on the family PC" means "sent"; switch to "Saved" on the PC's `Rules` echo.
+- [x] Undo for unblocking a site, removing an app limit, clearing a window (now a hidden long-press).
+- [x] Request screen: the child's asked amount as the first chip.
+- [x] Accessibility: chart labels 11 pt, chart semantics label with limits and extra time. (The 36 dp child switch already gets a 48 dp touch target from Material's padded tap size.)
+- [x] Pull-to-refresh on Week and Rules; "Waiting for the PC" with a Retry after ~10 s.
 
 ## Ideas
 

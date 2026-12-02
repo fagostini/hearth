@@ -185,7 +185,8 @@ class Hub extends ChangeNotifier {
       case rust.Msg_Request(:final id, :final user, :final minutes, :final reason):
         problem = null;
         if (!_fromToday(id)) break;
-        final kid = children?.where((c) => c.name == _display(user)).firstOrNull ?? _child(paletteFor(user), null, name: user);
+        final kid =
+            children?.where((c) => c.name == _display(user)).firstOrNull ?? _child(paletteFor(user), null, name: user);
         requests.removeWhere((r) => r.id == id);
         requests.insert(
           0,
@@ -200,6 +201,7 @@ class Hub extends ChangeNotifier {
         problem = null;
         for (final r in children) {
           rules[r.user] = r;
+          unconfirmed.remove(r.user);
         }
       case rust.Msg_Notice(:final text):
         notice = text;
@@ -226,6 +228,7 @@ class Hub extends ChangeNotifier {
     rules.clear();
     history.clear();
     requests.clear();
+    unconfirmed.clear();
     _statusUsers = [];
     start();
     notifyListeners();
@@ -234,14 +237,19 @@ class Hub extends ChangeNotifier {
   Future<void> refreshHistory() => rust.requestHistory(statePath: statePath, stateKey: stateKey);
 
   /// Send a child's new rules. The PC answers with the rules in force (or a notice).
+  /// Children whose rule change was sent but the PC hasn't answered with its rules yet.
+  final Set<String> unconfirmed = {};
+
   Future<void> saveRules(rust.Rules r) async {
     final old = rules[r.user];
+    unconfirmed.add(r.user);
     rules[r.user] = r;
     notifyListeners();
     try {
       await rust.setRules(statePath: statePath, stateKey: stateKey, rules: r);
     } catch (_) {
       if (old != null) rules[r.user] = old; // show what the PC really has
+      unconfirmed.remove(r.user);
       notifyListeners();
       rethrow;
     }

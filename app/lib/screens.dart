@@ -256,7 +256,10 @@ class TodayScreen extends StatelessWidget {
                   children: [
                     LiveDot(color: h?.problem == null && stale == null ? const Color(0xFF1F9A8A) : C.muted),
                     const SizedBox(width: 8),
-                    Text(h?.problem != null || stale != null ? 'Family PC · offline' : 'Family PC', style: body(12, weight: 600, color: const Color(0xFF13776A), height: 1.2)),
+                    Text(
+                      h?.problem != null || stale != null ? 'Family PC · offline' : 'Family PC',
+                      style: body(12, weight: 600, color: const Color(0xFF13776A), height: 1.2),
+                    ),
                   ],
                 ),
               ),
@@ -511,7 +514,8 @@ class _RequestScreenState extends State<RequestScreen> {
         title: Text('Request', style: body(16, weight: 600)),
       ),
       body: SafeArea(
-        child: Padding(
+        // Scrolls so the answer buttons stay reachable with large text or a small screen.
+        child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -593,7 +597,8 @@ class _RequestScreenState extends State<RequestScreen> {
       const SizedBox(height: 12),
       Row(
         children: [
-          for (final n in [10, 15, 30]) ...[
+          // What the child asked for first, so it's always one tap away.
+          for (final (i, n) in {widget.req.minutes, 10, 15, 30}.indexed) ...[
             Expanded(
               child: Semantics(
                 selected: n == minutes,
@@ -613,7 +618,7 @@ class _RequestScreenState extends State<RequestScreen> {
                 ),
               ),
             ),
-            if (n != 30) const SizedBox(width: 8),
+            if (i < {widget.req.minutes, 10, 15, 30}.length - 1) const SizedBox(width: 8),
           ],
         ],
       ),
@@ -799,6 +804,7 @@ class _WeekScreenState extends State<WeekScreen> {
     final maxApp = week.apps.fold(1, (m, a) => math.max(m, a.minutes));
     final barTint = Color.lerp(color, Colors.white, 0.55)!;
     return ListView(
+      physics: const AlwaysScrollableScrollPhysics(), // pull-to-refresh even when short
       padding: const EdgeInsets.fromLTRB(20, 24, 20, 24),
       children: [
         Header(
@@ -932,7 +938,8 @@ class WeekChart extends StatelessWidget {
     final maxMin = hours * 60.0;
     double y(int m) => m / maxMin * h;
     return Semantics(
-      label: 'Minutes per day: ${days.map((d) => '${d.label} ${d.used}').join(', ')}',
+      label:
+          'Screen time per day: ${days.map((d) => '${d.label} ${hm(d.used)} of ${hm(d.limit)}${d.extra > 0 ? ' plus ${hm(d.extra)} extra' : ''}').join(', ')}',
       excludeSemantics: true,
       child: SizedBox(
         height: h + 22,
@@ -949,7 +956,7 @@ class WeekChart extends StatelessWidget {
                     Positioned(
                       right: 4,
                       bottom: y(hr * 60) - 6,
-                      child: Text('$hr h', style: body(10, color: C.muted, height: 1)),
+                      child: Text('$hr h', style: body(11, color: C.muted, height: 1)),
                     ),
                 ],
               ),
@@ -1176,8 +1183,15 @@ class _RulesScreenState extends State<RulesScreen> {
     final (color, tint, ink) = live
         ? h.paletteFor(r.user)
         : (Demo.children[i].color, Demo.children[i].tint, Demo.children[i].ink);
-    final status = !live ? 'Demo · not connected to a PC' : (saving != null ? 'Saving…' : 'Saved on the family PC');
+    final status = !live
+        ? 'Demo · not connected to a PC'
+        : (saving != null
+              ? 'Saving…'
+              : h.unconfirmed.isEmpty
+              ? 'Saved on the family PC'
+              : 'Sent · waiting for the PC');
     return ListView(
+      physics: const AlwaysScrollableScrollPhysics(), // pull-to-refresh even when short
       padding: const EdgeInsets.fromLTRB(20, 24, 20, 24),
       children: [
         Header(
@@ -1208,7 +1222,7 @@ class _RulesScreenState extends State<RulesScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              for (final t in ['00', '06', '12', '18', '24']) Text(t, style: body(10, color: C.muted)),
+              for (final t in ['00', '06', '12', '18', '24']) Text(t, style: body(11, color: C.muted)),
             ],
           ),
         ]),
@@ -1293,13 +1307,16 @@ class _RulesScreenState extends State<RulesScreen> {
                     label: Text(d),
                     labelStyle: body(13, weight: 500),
                     deleteButtonTooltipMessage: 'Unblock $d',
-                    onDeleted: () => _edit(
-                      h,
-                      _copy(
-                        r,
-                        web: () => rust.WebRule(safesearch: w.safesearch, block: [...w.block]..remove(d)),
-                      ),
-                    ),
+                    onDeleted: () {
+                      _edit(
+                        h,
+                        _copy(
+                          r,
+                          web: () => rust.WebRule(safesearch: w.safesearch, block: [...w.block]..remove(d)),
+                        ),
+                      );
+                      _undo('$d unblocked', () => _edit(h, r));
+                    },
                   ),
                 ActionChip(
                   avatar: const Icon(Icons.add, size: 18),
@@ -1338,6 +1355,28 @@ class _RulesScreenState extends State<RulesScreen> {
         if (x.app != a.app) x else if (pick >= 0) rust.AppRule(app: x.app, minutes: pick),
     ];
     _edit(h, _copy(r, apps: apps));
+    if (pick < 0) _undo('Limit on ${appName(a.app)} removed', () => _edit(h, r));
+  }
+
+  /// Snackbar with Undo for changes that take something away.
+  /// ponytail: Undo puts back the whole rule set from before, so another edit made within the
+  /// snackbar's few seconds is undone too.
+  void _undo(String message, VoidCallback undo) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          action: SnackBarAction(label: 'Undo', onPressed: undo),
+        ),
+      );
+  }
+
+  /// Clear an allowed-hours window (any time), with Undo.
+  void _clearWindow(String label, String window, ValueChanged<String?> set) {
+    set(null);
+    _undo('$label: any time now', () => set(window));
   }
 
   Future<String?> _ask(String title, String label, String hint) {
@@ -1458,6 +1497,31 @@ class _RulesScreenState extends State<RulesScreen> {
     return InkWell(
       borderRadius: BorderRadius.circular(8),
       onTap: () async {
+        // With hours set, offer "any time" too (long-press does it directly, but can't be found).
+        if (window != null) {
+          final clear = await showModalBottomSheet<bool>(
+            context: context,
+            builder: (ctx) => SafeArea(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ListTile(
+                    leading: const Icon(Icons.schedule),
+                    title: const Text('Change the hours'),
+                    onTap: () => Navigator.of(ctx).pop(false),
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.all_inclusive),
+                    title: const Text('Allow any time'),
+                    onTap: () => Navigator.of(ctx).pop(true),
+                  ),
+                ],
+              ),
+            ),
+          );
+          if (clear == null || !mounted) return;
+          if (clear) return _clearWindow(label, window, set);
+        }
         TimeOfDay t(String s) => TimeOfDay(hour: int.parse(s.split(':')[0]), minute: int.parse(s.split(':')[1]));
         final start = await showTimePicker(
           context: context,
@@ -1480,7 +1544,7 @@ class _RulesScreenState extends State<RulesScreen> {
         }
         set('${_fmt(start)}-${_fmt(end)}');
       },
-      onLongPress: () => set(null),
+      onLongPress: window == null ? null : () => _clearWindow(label, window, set),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 4),
         child: Column(
@@ -1593,105 +1657,114 @@ class _PairScreenState extends State<PairScreen> with SingleTickerProviderStateM
       resizeToAvoidBottomInset: false, // the code dialog brings its own room for the keyboard
       appBar: AppBar(backgroundColor: C.night, foregroundColor: Colors.white, automaticallyImplyLeading: !widget.first),
       body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
-          child: Column(
-            children: [
-              Text(
-                'Pair with your family PC',
-                textAlign: TextAlign.center,
-                style: display(32, color: Colors.white, height: 1.1),
-              ),
-              const SizedBox(height: 10),
-              Text.rich(
-                TextSpan(
-                  style: body(15, color: const Color(0xFFC9CCDD), height: 1.5),
+        // Fills the screen when it fits (the Spacer pushes the note down), scrolls when it
+        // doesn't (large text, small phone), so "Type the code instead" stays reachable.
+        child: LayoutBuilder(
+          builder: (context, box) => SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: math.max(0, box.maxHeight - 24)),
+              child: IntrinsicHeight(
+                child: Column(
                   children: [
-                    const TextSpan(text: 'On the PC, open Hearth and choose '),
-                    TextSpan(
-                      text: 'Pair a phone',
-                      style: body(15, weight: 600, color: Colors.white, height: 1.5),
+                    Text(
+                      'Pair with your family PC',
+                      textAlign: TextAlign.center,
+                      style: display(32, color: Colors.white, height: 1.1),
                     ),
-                    const TextSpan(text: '. Then point this camera at the code.'),
-                  ],
-                ),
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 26),
-              Semantics(
-                label: 'Camera view, waiting for a pairing code',
-                child: Container(
-                  width: 260,
-                  height: 260,
-                  clipBehavior: Clip.antiAlias,
-                  decoration: BoxDecoration(color: C.nightCard, borderRadius: BorderRadius.circular(28)),
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      if (camera)
-                        BarcodeScanner(
-                          controller: scanner,
-                          onDetect: _onDetect,
-                          overlayBuilder: (_, _) => const SizedBox.shrink(), // our viewfinder is drawn below
-                          errorBuilder: (_, e) => Padding(
-                            padding: const EdgeInsets.all(40),
-                            child: Center(
-                              child: Text(
-                                e is CameraPermissionException
-                                    ? 'Camera access is off. Allow it in Android settings, or type the code.'
-                                    : 'The camera isn\'t available. Type the code instead.',
-                                textAlign: TextAlign.center,
-                                style: body(14, color: Colors.white, height: 1.4),
+                    const SizedBox(height: 10),
+                    Text.rich(
+                      TextSpan(
+                        style: body(15, color: const Color(0xFFC9CCDD), height: 1.5),
+                        children: [
+                          const TextSpan(text: 'On the PC, open Hearth and choose '),
+                          TextSpan(
+                            text: 'Pair a phone',
+                            style: body(15, weight: 600, color: Colors.white, height: 1.5),
+                          ),
+                          const TextSpan(text: '. Then point this camera at the code.'),
+                        ],
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 26),
+                    Semantics(
+                      label: 'Camera view, waiting for a pairing code',
+                      child: Container(
+                        width: 260,
+                        height: 260,
+                        clipBehavior: Clip.antiAlias,
+                        decoration: BoxDecoration(color: C.nightCard, borderRadius: BorderRadius.circular(28)),
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            if (camera)
+                              BarcodeScanner(
+                                controller: scanner,
+                                onDetect: _onDetect,
+                                overlayBuilder: (_, _) => const SizedBox.shrink(), // our viewfinder is drawn below
+                                errorBuilder: (_, e) => Padding(
+                                  padding: const EdgeInsets.all(40),
+                                  child: Center(
+                                    child: Text(
+                                      e is CameraPermissionException
+                                          ? 'Camera access is off. Allow it in Android settings, or type the code.'
+                                          : 'The camera isn\'t available. Type the code instead.',
+                                      textAlign: TextAlign.center,
+                                      style: body(14, color: Colors.white, height: 1.4),
+                                    ),
+                                  ),
+                                ),
                               ),
+                            AnimatedBuilder(
+                              animation: scan,
+                              builder: (_, _) =>
+                                  CustomPaint(painter: _ViewfinderPainter(scan.value, ember, placeholder: !camera)),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                    Text(
+                      busy ? 'Pairing…' : (error ?? 'Each code works once, for 10 minutes.'),
+                      textAlign: TextAlign.center,
+                      style: body(13, color: error == null ? const Color(0xFFC9CCDD) : const Color(0xFFFFB59A)),
+                    ),
+                    const Spacer(),
+                    Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(color: C.nightCard, borderRadius: BorderRadius.circular(20)),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Icon(Icons.lock_outline, color: C.mint, size: 22),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              'Your phone and the PC talk end to end encrypted. The relay in between only passes sealed messages on and can\'t read names, times or requests.',
+                              style: body(13, color: const Color(0xFFDADCE8), height: 1.5),
                             ),
                           ),
-                        ),
-                      AnimatedBuilder(
-                        animation: scan,
-                        builder: (_, _) =>
-                            CustomPaint(painter: _ViewfinderPainter(scan.value, ember, placeholder: !camera)),
+                        ],
                       ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: 20),
-              Text(
-                busy ? 'Pairing…' : (error ?? 'Each code works once, for 10 minutes.'),
-                textAlign: TextAlign.center,
-                style: body(13, color: error == null ? const Color(0xFFC9CCDD) : const Color(0xFFFFB59A)),
-              ),
-              const Spacer(),
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(color: C.nightCard, borderRadius: BorderRadius.circular(20)),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Icon(Icons.lock_outline, color: C.mint, size: 22),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        'Your phone and the PC talk end to end encrypted. The relay in between only passes sealed messages on and can\'t read names, times or requests.',
-                        style: body(13, color: const Color(0xFFDADCE8), height: 1.5),
+                    ),
+                    const SizedBox(height: 14),
+                    OutlinedButton(
+                      onPressed: () => _typeCode(context),
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size.fromHeight(52),
+                        foregroundColor: Colors.white,
+                        side: const BorderSide(color: Color(0xFF3A3F62)),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+                        textStyle: body(15, weight: 600),
                       ),
+                      child: const Text('Type the code instead'),
                     ),
                   ],
                 ),
               ),
-              const SizedBox(height: 14),
-              OutlinedButton(
-                onPressed: () => _typeCode(context),
-                style: OutlinedButton.styleFrom(
-                  minimumSize: const Size.fromHeight(52),
-                  foregroundColor: Colors.white,
-                  side: const BorderSide(color: Color(0xFF3A3F62)),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-                  textStyle: body(15, weight: 600),
-                ),
-                child: const Text('Type the code instead'),
-              ),
-            ],
+            ),
           ),
         ),
       ),
@@ -1820,7 +1893,16 @@ class _Waiting extends StatelessWidget {
     children: [
       Header(over: 'Family PC', title: title),
       const SizedBox(height: 18),
-      Panel(child: Text('Waiting for the PC… Make sure it is on and connected.', style: body(14, color: C.muted))),
+      Panel(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Waiting for the PC… Make sure it is on and connected.', style: body(14, color: C.muted)),
+            const SizedBox(height: 8),
+            TextButton(onPressed: () => hub?.refresh(), child: const Text('Try again')),
+          ],
+        ),
+      ),
     ],
   );
 }
