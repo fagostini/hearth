@@ -120,7 +120,7 @@ impl Daemon {
         let (children, store) = (&mut self.children, &self.store);
         match body {
             hearth_core::Body::GetRules => {
-                r.send(&from, hearth_core::Body::Rules { children: children.iter().map(|c| c.rules.clone()).collect() });
+                r.send(&from, crate::child::rules_body(children));
             }
             hearth_core::Body::GetHistory => match history_body(children, store) {
                 Ok(h) => r.send(&from, h),
@@ -130,6 +130,7 @@ impl Daemon {
                 let res = match children.iter_mut().find(|c| c.user == rules.user) {
                     None => Err(anyhow::anyhow!("no child called {}", rules.user)),
                     Some(c) => {
+                        rules.games = None; // the PC's list, not a rule
                         rules.keep_unknown(&c.rules); // an older app leaves out what it doesn't know
                         c.set_rules(rules.clone()).and_then(|()| store.save_rules(&rules))
                     }
@@ -146,7 +147,7 @@ impl Daemon {
                     }
                 }
                 // Always answer with what is in force now, so the app shows the truth.
-                r.broadcast(hearth_core::Body::Rules { children: children.iter().map(|c| c.rules.clone()).collect() });
+                r.broadcast(crate::child::rules_body(children));
                 if ok {
                     let who = r.name_of(&from);
                     self.audit(&who, &from, "rules", &rules.user, 0, true);

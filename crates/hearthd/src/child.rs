@@ -163,6 +163,20 @@ pub fn history_body(children: &[Child], store: &store::Store) -> anyhow::Result<
 }
 
 /// Today's status of every child, for the parent's phone.
+/// Every child's rules for the phones, with their installed Steam games to pick from.
+pub fn rules_body(children: &[Child]) -> hearth_core::Body {
+    let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
+    hearth_core::Body::Rules {
+        children: children
+            .iter()
+            .map(|c| {
+                let games = crate::config::home_of(&passwd, &c.user).map(|h| crate::apps::steam_games(&h)).unwrap_or_default();
+                hearth_core::Rules { games: (!games.is_empty()).then_some(games), ..c.rules.clone() }
+            })
+            .collect(),
+    }
+}
+
 pub fn status_body(children: &[Child], shared: &api::Shared) -> hearth_core::Body {
     let map = shared.lock().unwrap();
     let blocked = dns::blocked_today(std::path::Path::new(dns::BLOCKED_PATH), &crate::today());
@@ -198,7 +212,14 @@ pub fn status_body(children: &[Child], shared: &api::Shared) -> hearth_core::Bod
 }
 
 /// "org.kde.gcompris" -> "Gcompris", "minecraft_minecraft" -> "Minecraft" (like the app).
-fn app_name(id: &str) -> String {
+/// An app ID in words; Steam games by their name from `games`.
+fn app_name(id: &str, games: &[hearth_core::Game]) -> String {
+    if id == "games" {
+        return "All games".into();
+    }
+    if let Some(n) = id.strip_prefix("steam:") {
+        return games.iter().find(|g| g.id == id).map_or_else(|| format!("Steam game {n}"), |g| g.name.clone());
+    }
     let last = id.rsplit('.').next().unwrap_or(id).split('_').next().unwrap_or(id);
     let mut c = last.chars();
     c.next().map_or_else(|| id.to_string(), |f| f.to_uppercase().chain(c).collect())
@@ -216,6 +237,8 @@ fn hm(secs: u64) -> String {
 /// The child's own view of today: time, why it's locked, and every rule that applies to them,
 /// in plain lines (the child's status window shows it as is). `left_s` < 0: no limit.
 pub fn my_day(c: &Child, left_s: i64, weekday: usize) -> String {
+    let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
+    let games = crate::config::home_of(&passwd, &c.user).map(|h| crate::apps::steam_games(&h)).unwrap_or_default();
     let mut out = Vec::new();
     let used = hm(c.used.as_secs());
     out.push(if left_s < 0 { format!("No daily limit · {used} used today") } else { format!("{} left today · {used} used", hm(left_s as u64)) });
@@ -234,15 +257,15 @@ pub fn my_day(c: &Child, left_s: i64, weekday: usize) -> String {
         .apps
         .iter()
         .map(|a| match a.minutes {
-            0 => format!("{} blocked", app_name(&a.app)),
-            m => format!("{} {} of {}", app_name(&a.app), hm(c.app_used.get(&a.app).map_or(0, |d| d.as_secs())), hm(m as u64 * 60)),
+            0 => format!("{} blocked", app_name(&a.app, &games)),
+            m => format!("{} {} of {}", app_name(&a.app, &games), hm(c.app_used.get(&a.app).map_or(0, |d| d.as_secs())), hm(m as u64 * 60)),
         })
         .collect();
     if !apps.is_empty() {
         out.push(format!("Apps: {}", apps.join(", ")));
     }
     if let Some(allowed) = c.rules.allowed.as_deref().filter(|a| !a.is_empty()) {
-        let names: Vec<String> = allowed.iter().map(|a| app_name(a)).collect();
+        let names: Vec<String> = allowed.iter().map(|a| app_name(a, &games)).collect();
         let only = if c.rules.apps_only == Some(true) { " (the only apps you can use)" } else { " (even when time is up)" };
         out.push(format!("Always allowed: {}{only}", names.join(", ")));
     }

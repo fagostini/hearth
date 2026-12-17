@@ -10,7 +10,8 @@ use serde::{Deserialize, Serialize};
 /// never sends Hello is version 1 and understands none of the variants added since).
 /// 2 = Hello, Module. 3 = Lock, Grant. 4 = Rules.allowed. 5 = Alert. 6 = WebRule.categories.
 /// 7 = allowlist mode (Rules.apps_only, WebRule.allow_only / allow). 8 = GetAudit, Audit.
-pub const PROTO: u16 = 8;
+/// 9 = Steam games: "steam:<AppId>" and "games" app IDs, Rules.games.
+pub const PROTO: u16 = 9;
 
 /// Ready-made blocklists a WebRule can turn on, by name.
 pub const CATEGORIES: &[&str] = &["adult", "gambling", "social", "malware"];
@@ -58,6 +59,17 @@ pub struct Rules {
     /// Only the `allowed` apps run, all day (not just once time is up). None: older phone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub apps_only: Option<bool>,
+    /// PC -> phone only: the child's installed Steam games, so the phone can offer them as
+    /// apps to limit ("steam:<AppId>"; "games" = all of them together). Ignored on SetRules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub games: Option<Vec<Game>>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+pub struct Game {
+    /// "steam:<AppId>".
+    pub id: String,
+    pub name: String,
 }
 
 impl Rules {
@@ -223,6 +235,7 @@ mod tests {
             }),
             allowed: Some(vec!["org.kde.gcompris".into()]),
             apps_only: Some(false),
+            games: Some(vec![Game { id: "steam:570".into(), name: "Dota 2".into() }]),
         };
         let wire = Channel::new(&phone, &mut phone_peer).unwrap().seal(Body::SetRules { rules: rules.clone() }, 1).unwrap();
         assert_eq!(Channel::new(&pc, &mut pc_peer).unwrap().open::<Body>(&wire).unwrap(), Body::SetRules { rules });

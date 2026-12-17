@@ -854,6 +854,18 @@ impl SseDecode for crate::api::DayUse {
     }
 }
 
+impl SseDecode for crate::api::Game {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_id = <String>::sse_decode(deserializer);
+        let mut var_name = <String>::sse_decode(deserializer);
+        return crate::api::Game {
+            id: var_id,
+            name: var_name,
+        };
+    }
+}
+
 impl SseDecode for i64 {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -954,6 +966,18 @@ impl SseDecode for Vec<crate::api::DayUse> {
         let mut ans_ = Vec::with_capacity(len_ as usize);
         for idx_ in 0..len_ {
             ans_.push(<crate::api::DayUse>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::Game> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::Game>::sse_decode(deserializer));
         }
         return ans_;
     }
@@ -1141,6 +1165,7 @@ impl SseDecode for crate::api::Rules {
         let mut var_web = <Option<crate::api::WebRule>>::sse_decode(deserializer);
         let mut var_allowed = <Vec<String>>::sse_decode(deserializer);
         let mut var_appsOnly = <bool>::sse_decode(deserializer);
+        let mut var_games = <Vec<crate::api::Game>>::sse_decode(deserializer);
         return crate::api::Rules {
             user: var_user,
             school_minutes: var_schoolMinutes,
@@ -1151,6 +1176,7 @@ impl SseDecode for crate::api::Rules {
             web: var_web,
             allowed: var_allowed,
             apps_only: var_appsOnly,
+            games: var_games,
         };
     }
 }
@@ -1354,6 +1380,22 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::DayUse> for crate::api::DayUs
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::Game {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.id.into_into_dart().into_dart(),
+            self.name.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::Game {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::Game> for crate::api::Game {
+    fn into_into_dart(self) -> crate::api::Game {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::Kid {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -1460,6 +1502,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::Rules {
             self.web.into_into_dart().into_dart(),
             self.allowed.into_into_dart().into_dart(),
             self.apps_only.into_into_dart().into_dart(),
+            self.games.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -1572,6 +1615,14 @@ impl SseEncode for crate::api::DayUse {
     }
 }
 
+impl SseEncode for crate::api::Game {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.id, serializer);
+        <String>::sse_encode(self.name, serializer);
+    }
+}
+
 impl SseEncode for i64 {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -1650,6 +1701,16 @@ impl SseEncode for Vec<crate::api::DayUse> {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <crate::api::DayUse>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::Game> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::Game>::sse_encode(item, serializer);
         }
     }
 }
@@ -1804,6 +1865,7 @@ impl SseEncode for crate::api::Rules {
         <Option<crate::api::WebRule>>::sse_encode(self.web, serializer);
         <Vec<String>>::sse_encode(self.allowed, serializer);
         <bool>::sse_encode(self.apps_only, serializer);
+        <Vec<crate::api::Game>>::sse_encode(self.games, serializer);
     }
 }
 

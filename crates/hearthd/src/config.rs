@@ -120,6 +120,7 @@ impl ChildRule {
             web: self.web.as_ref().map(|w| hearth_core::WebRule { safesearch: w.safesearch, block: w.block.clone(), ..Default::default() }),
             allowed: (!self.always_allowed.is_empty()).then(|| self.always_allowed.clone()),
             apps_only: None,
+            games: None,
         })
     }
 }
@@ -166,6 +167,14 @@ pub fn uid_of(passwd: &str, user: &str) -> Option<u32> {
     passwd.lines().find_map(|l| {
         let f: Vec<&str> = l.split(':').collect();
         (f.len() > 2 && f[0] == user).then(|| f[2].parse().ok()).flatten()
+    })
+}
+
+/// Home directory of `user` from passwd-format text.
+pub fn home_of(passwd: &str, user: &str) -> Option<std::path::PathBuf> {
+    passwd.lines().find_map(|l| {
+        let f: Vec<&str> = l.split(':').collect();
+        (f.len() > 5 && f[0] == user).then(|| f[5].into())
     })
 }
 

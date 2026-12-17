@@ -94,6 +94,55 @@ fn ppid(pid: i32) -> Option<i32> {
     status.lines().find_map(|l| l.strip_prefix("PPid:")).and_then(|v| v.trim().parse().ok())
 }
 
+/// The Steam game a process belongs to, as "steam:<AppId>": Steam starts every game (native,
+/// Proton, Flatpak Steam) with SteamAppId in its environment, and its helpers inherit it.
+/// Non-Steam shortcuts have SteamAppId=0 and their own SteamGameId.
+fn steam_game(pid: i32) -> Option<String> {
+    let env = fs::read(format!("/proc/{pid}/environ")).ok()?;
+    let var = |k: &[u8]| env.split(|&b| b == 0).find_map(|kv| kv.strip_prefix(k)).map(|v| String::from_utf8_lossy(v).into_owned());
+    let id = var(b"SteamAppId=").filter(|v| v != "0").or_else(|| var(b"SteamGameId=")).filter(|v| !v.is_empty() && v != "0")?;
+    id.bytes().all(|b| b.is_ascii_digit()).then(|| format!("steam:{id}"))
+}
+
+/// Installed Steam games under `home` (native and Flatpak Steam, every library folder),
+/// sorted by name. Tools (Proton, runtimes, redistributables) left out.
+pub fn steam_games(home: &Path) -> Vec<hearth_core::Game> {
+    let roots = [".local/share/Steam", ".steam/steam", ".var/app/com.valvesoftware.Steam/.local/share/Steam"];
+    let mut libs: Vec<PathBuf> = Vec::new();
+    for r in roots {
+        let root = home.join(r);
+        libs.push(root.join("steamapps"));
+        let vdf = fs::read_to_string(root.join("steamapps/libraryfolders.vdf")).unwrap_or_default();
+        libs.extend(vdf_values(&vdf, "path").map(|p| PathBuf::from(p).join("steamapps")));
+    }
+    let mut games: Vec<hearth_core::Game> = Vec::new();
+    for lib in libs {
+        let Ok(entries) = fs::read_dir(&lib) else { continue };
+        for e in entries.flatten() {
+            let n = e.file_name().to_string_lossy().into_owned();
+            if !(n.starts_with("appmanifest_") && n.ends_with(".acf")) {
+                continue;
+            }
+            let acf = fs::read_to_string(e.path()).unwrap_or_default();
+            let (Some(id), Some(name)) = (vdf_values(&acf, "appid").next(), vdf_values(&acf, "name").next()) else { continue };
+            let tool = name.starts_with("Proton") || name.starts_with("Steam Linux Runtime") || name.starts_with("Steamworks");
+            if !tool && !games.iter().any(|g| g.id == format!("steam:{id}")) {
+                games.push(hearth_core::Game { id: format!("steam:{id}"), name });
+            }
+        }
+    }
+    games.sort_by(|a, b| a.name.cmp(&b.name));
+    games
+}
+
+/// `"key"  "value"` lines of Valve's KeyValues text (.acf, .vdf).
+fn vdf_values<'a>(text: &'a str, key: &'a str) -> impl Iterator<Item = String> + 'a {
+    text.lines().filter_map(move |l| {
+        let mut parts = l.split('"').filter(|p| !p.trim().is_empty());
+        (parts.next()? == key).then(|| parts.next().map(|v| v.replace("\\\\", "\\")))?
+    })
+}
+
 fn exe(pid: i32) -> Option<String> {
     fs::read_link(format!("/proc/{pid}/exe")).ok().map(|p| p.to_string_lossy().into_owned())
 }
@@ -140,11 +189,16 @@ pub fn running(uid: u32, learned: &Learned) -> (Running, Vec<(String, String)>) 
             {
                 new.push((id.clone(), exe.clone()));
             }
-            let mut ids: HashSet<&String> = exe.as_ref().and_then(|e| learned.get(e)).into_iter().flatten().collect();
-            ids.extend(fp.as_ref());
+            let mut ids: HashSet<String> = exe.as_ref().and_then(|e| learned.get(e)).into_iter().flatten().cloned().collect();
+            ids.extend(fp);
+            // A Steam game counts as itself and towards "games" (all games together).
+            if let Some(g) = steam_game(pid) {
+                ids.insert(g);
+                ids.insert("games".into());
+            }
             for id in ids {
-                if Some(id) != unit.as_ref() {
-                    out.entry(id.clone()).or_default().push(Target::Pid(pid));
+                if Some(&id) != unit.as_ref() {
+                    out.entry(id).or_default().push(Target::Pid(pid));
                 }
             }
         }
@@ -226,6 +280,37 @@ mod tests {
         if std::path::Path::new(&format!("/sys/fs/cgroup/user.slice/user-{uid}.slice")).exists() {
             assert!(found.get("org.example.Game").is_some_and(|t| t.contains(&super::Target::Pid(me))));
         }
+    }
+
+    #[test]
+    fn steam_games_by_environment_and_manifest() {
+        let mut child = std::process::Command::new("sleep").arg("5").env("SteamAppId", "4242").spawn().unwrap();
+        let pid = child.id() as i32;
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert_eq!(super::steam_game(pid).as_deref(), Some("steam:4242"));
+        assert_eq!(super::steam_game(std::process::id() as i32), None);
+        let uid = unsafe { libc::getuid() };
+        if std::path::Path::new(&format!("/sys/fs/cgroup/user.slice/user-{uid}.slice")).exists() {
+            let (found, _) = super::running(uid, &Default::default());
+            assert!(found.get("steam:4242").is_some_and(|t| t.contains(&super::Target::Pid(pid))));
+            assert!(found.get("games").is_some_and(|t| t.contains(&super::Target::Pid(pid))));
+        }
+        child.kill().unwrap();
+        let _ = child.wait();
+
+        let home = std::env::temp_dir().join(format!("hearth-steam-{}", std::process::id()));
+        let lib = home.join(".local/share/Steam/steamapps");
+        let other = home.join("games/SteamLibrary/steamapps");
+        std::fs::create_dir_all(&lib).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        let acf = |id, name| format!("\"AppState\"\n{{\n\t\"appid\"\t\t\"{id}\"\n\t\"name\"\t\t\"{name}\"\n}}\n");
+        std::fs::write(lib.join("libraryfolders.vdf"), format!("\"libraryfolders\"\n{{\n\t\"1\"\n\t{{\n\t\t\"path\"\t\t\"{}\"\n\t}}\n}}\n", other.parent().unwrap().display())).unwrap();
+        std::fs::write(lib.join("appmanifest_570.acf"), acf(570, "Dota 2")).unwrap();
+        std::fs::write(lib.join("appmanifest_1493710.acf"), acf(1493710, "Proton Experimental")).unwrap();
+        std::fs::write(other.join("appmanifest_105600.acf"), acf(105600, "Terraria")).unwrap();
+        let g = super::steam_games(&home);
+        assert_eq!(g.iter().map(|g| (g.id.as_str(), g.name.as_str())).collect::<Vec<_>>(), [("steam:570", "Dota 2"), ("steam:105600", "Terraria")]);
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]

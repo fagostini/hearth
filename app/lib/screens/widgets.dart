@@ -234,6 +234,11 @@ class ChildSwitch extends StatelessWidget {
 
 /// "org.kde.konsole" -> "Konsole", "firefox_firefox" -> "Firefox".
 String appName(String id) {
+  if (id == 'games') return 'All games';
+  if (id.startsWith('steam:')) {
+    final g = hub?.rules.values.expand((r) => r.games).where((g) => g.id == id).firstOrNull;
+    return g?.name ?? 'Steam game ${id.substring(6)}';
+  }
   final last = id.split('.').last.split('_').first;
   return last.isEmpty ? id : last[0].toUpperCase() + last.substring(1);
 }

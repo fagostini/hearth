@@ -239,7 +239,9 @@ impl Daemon {
                     if *used >= *limit {
                         // A process outside the app's own unit: started from a terminal, a
                         // renamed launcher or a copy.
-                        let elsewhere = targets.iter().any(|t| matches!(t, apps::Target::Pid(_)));
+                        // (Steam games always run as processes of Steam's own unit.)
+                        let game = app == "games" || app.starts_with("steam:");
+                        let elsewhere = !game && targets.iter().any(|t| matches!(t, apps::Target::Pid(_)));
                         if close(&mut st.closing, now, &c.user, &app, targets, "app limit reached") {
                             if reopened(c.closes.entry(app.clone()).or_default(), now) {
                                 alert(&mut c.alerted, &c.user, &mut alerts, "reopen", &app);

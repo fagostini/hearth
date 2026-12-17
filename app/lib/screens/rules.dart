@@ -30,6 +30,7 @@ rust.Rules _copy(
   web: web != null ? web() : r.web,
   allowed: allowed ?? r.allowed,
   appsOnly: appsOnly ?? r.appsOnly,
+  games: r.games,
 );
 
 /// Ready-made lists the PC's resolver downloads (hearth_core::CATEGORIES), in words.
@@ -63,6 +64,7 @@ final _demoRules = [
     ),
     allowed: [],
     appsOnly: false,
+    games: [],
   ),
   rust.Rules(
     user: 'Leo',
@@ -74,6 +76,7 @@ final _demoRules = [
     web: null,
     allowed: [],
     appsOnly: false,
+    games: [],
   ),
 ];
 
@@ -545,9 +548,40 @@ class _RulesScreenState extends State<RulesScreen> {
     );
   }
 
+  /// Steam games from the PC's list (and "All games"); anything else by its desktop app ID.
   /// ponytail: typed desktop app ID; a list of the PC's installed apps would be friendlier.
   Future<void> _addApp(Hub? h, rust.Rules r) async {
-    final id = (await _ask('Add an app', 'App ID on the PC', 'org.mozilla.firefox'))?.trim();
+    final taken = {...r.apps.map((a) => a.app), ...r.allowed};
+    final games = [
+      if (r.games.isNotEmpty) ('games', 'All games together'),
+      for (final g in r.games) (g.id, g.name),
+    ].where((g) => !taken.contains(g.$1)).toList();
+    String? id;
+    if (games.isNotEmpty) {
+      id = await showModalBottomSheet<String>(
+        context: context,
+        builder: (ctx) => SafeArea(
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              for (final g in games)
+                ListTile(
+                  leading: const Icon(Icons.sports_esports_outlined),
+                  title: Text(g.$2),
+                  onTap: () => Navigator.of(ctx).pop(g.$1),
+                ),
+              ListTile(
+                leading: const Icon(Icons.edit_outlined),
+                title: const Text('Another app…'),
+                onTap: () => Navigator.of(ctx).pop(''),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (id == null) return;
+    }
+    if (id == null || id.isEmpty) id = (await _ask('Add an app', 'App ID on the PC', 'org.mozilla.firefox'))?.trim();
     if (id == null || id.isEmpty || r.apps.any((a) => a.app == id) || r.allowed.contains(id)) return;
     _edit(
       h,

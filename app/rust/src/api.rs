@@ -26,6 +26,12 @@ pub struct Kid {
     pub blocked_n: u32,
 }
 
+/// A Steam game: id "steam:" plus its AppId.
+pub struct Game {
+    pub id: String,
+    pub name: String,
+}
+
 /// One parent action on the PC (protocol 8); see hearth_core::AuditEntry.
 pub struct AuditItem {
     pub at: i64,
@@ -47,6 +53,8 @@ pub struct Rules {
     pub allowed: Vec<String>,
     /// Only `allowed` apps run, all day (protocol 7).
     pub apps_only: bool,
+    /// The child's installed Steam games (protocol 9), to offer as apps to limit.
+    pub games: Vec<Game>,
 }
 
 pub struct AppRule {
@@ -101,6 +109,7 @@ impl From<hearth_core::Rules> for Rules {
             }),
             allowed: r.allowed.unwrap_or_default(),
             apps_only: r.apps_only.unwrap_or(false),
+            games: r.games.unwrap_or_default().into_iter().map(|g| Game { id: g.id, name: g.name }).collect(),
         }
     }
 }
@@ -123,6 +132,7 @@ impl From<Rules> for hearth_core::Rules {
             }),
             allowed: Some(r.allowed),
             apps_only: Some(r.apps_only),
+            games: None, // the PC's list, not sent back
         }
     }
 }
