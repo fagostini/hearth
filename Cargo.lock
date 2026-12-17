@@ -760,6 +760,7 @@ name = "hearth-agent"
 version = "0.1.3"
 dependencies = [
  "futures-util",
+ "serde_json",
  "tokio",
  "zbus",
 ]
@@ -772,6 +773,23 @@ dependencies = [
  "relay-core",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "hearth-learning"
+version = "0.1.3"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "futures-util",
+ "libc",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "zbus",
 ]
 
 [[package]]

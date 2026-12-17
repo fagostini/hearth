@@ -15,11 +15,11 @@ class ModulesScreen extends StatelessWidget {
     final h = hub;
     return Scaffold(
       appBar: AppBar(title: const Text('Modules'), backgroundColor: C.ground),
-      body: h == null ? _tiles(null) : ListenableBuilder(listenable: h, builder: (_, _) => _tiles(h)),
+      body: h == null ? _tiles(context, null) : ListenableBuilder(listenable: h, builder: (_, _) => _tiles(context, h)),
     );
   }
 
-  Widget _tiles(Hub? h) => ListView(
+  Widget _tiles(BuildContext context, Hub? h) => ListView(
     children: [
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
@@ -37,6 +37,12 @@ class ModulesScreen extends StatelessWidget {
           ),
           value: h != null && h.moduleOn(m),
           onChanged: h != null && h.moduleAvailable(m) ? (on) => h.setModule(m, on) : null,
+        ),
+      for (final m in list.where((m) => m.screen != null && h != null && h.moduleOn(m)))
+        ListTile(
+          leading: const Icon(Icons.open_in_new),
+          title: Text('Open ${m.title}'),
+          onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => m.screen!())),
         ),
     ],
   );

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=My homework
+Comment=Your tasks for today, and log what you read
+Exec=hearth-agent --tasks
+Icon=accessories-text-editor
+Terminal=false
+Categories=Education;

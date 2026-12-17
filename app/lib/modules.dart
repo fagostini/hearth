@@ -1,7 +1,10 @@
 // Modules: optional feature sets (learning, school route, ...). All are compiled in; a module
 // shows up only when the PC has it (its `cap` is in the PC's Hello) and the parent turned it
 // on in Family PC → Modules. Off = no screens, no messages, no notifications.
+import 'package:material_ui/material_ui.dart' show Widget;
+
 import 'hub.dart';
+import 'screens/learning.dart';
 
 class HearthModule {
   const HearthModule({
@@ -11,6 +14,7 @@ class HearthModule {
     required this.description,
     required this.package,
     this.onMessage,
+    this.screen,
   });
 
   /// The `id` of its `Body::Module` messages, e.g. "learning".
@@ -29,10 +33,22 @@ class HearthModule {
   /// A message for this module from the PC (`v` = the module's own message version).
   final void Function(Hub hub, int v, Object? payload)? onMessage;
 
-  // ponytail: no screen hooks yet (Today chip, child page, Rules section); add each when
-  // the first module needs it, so their shape comes from a real use.
+  /// Its own screen, opened from Family PC → Modules while it's on.
+  final Widget Function()? screen;
+
+  // ponytail: no other screen hooks yet (Today chip, child page, Rules section); add each
+  // when a module needs it, so their shape comes from a real use.
 }
 
-/// Every module the app knows. Empty until the first one ships; while it is, the Modules
-/// entry stays hidden.
-const List<HearthModule> modules = [];
+/// Every module the app knows.
+const List<HearthModule> modules = [
+  HearthModule(
+    id: 'learning',
+    cap: 'learning.v1',
+    title: 'Learning',
+    description: 'Homework tasks with extra time as a reward, a reading log, and minutes in learning apps.',
+    package: 'hearth-learning',
+    onMessage: onLearning,
+    screen: LearningScreen.new,
+  ),
+];

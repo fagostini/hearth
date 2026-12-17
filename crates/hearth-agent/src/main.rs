@@ -15,6 +15,19 @@ trait Daemon {
     fn use_pin(&self, pin: &str, minutes: u32) -> zbus::Result<String>;
 }
 
+/// Practice reports (open schema, see hearthd's Events1): the reading log uses it.
+#[proxy(interface = "org.hearth.Events1", default_service = "org.hearth.Daemon1", default_path = "/org/hearth/Daemon1")]
+trait Events {
+    fn report(&self, app: &str, kind: &str, minutes: u32, detail: &str) -> zbus::Result<()>;
+}
+
+/// The hearth-learning module, when installed: the child's homework tasks.
+#[proxy(interface = "org.hearth.Learning1", default_service = "org.hearth.Module.learning", default_path = "/org/hearth/Learning1")]
+trait Learning {
+    fn tasks(&self) -> zbus::Result<String>;
+    fn done(&self, id: i64) -> zbus::Result<String>;
+}
+
 #[proxy(
     interface = "org.freedesktop.Notifications",
     default_service = "org.freedesktop.Notifications",
@@ -76,6 +89,15 @@ async fn main() -> zbus::Result<()> {
             return Ok(());
         }
         Some("--show") => return show().await,
+        Some("--tasks") => return tasks().await,
+        Some("--read") => {
+            // hearth-agent --read <minutes> [book...]: the reading log, from a terminal.
+            let minutes = args.get(2).and_then(|m| m.parse().ok()).unwrap_or(0);
+            let book = args.get(3..).map(|r| r.join(" ")).unwrap_or_default();
+            EventsProxy::new(&Connection::system().await?).await?.report("reading", "reading", minutes, &book).await?;
+            println!("Logged {minutes} minutes of reading.");
+            return Ok(());
+        }
         _ => {}
     }
     let notes = NotificationsProxy::new(&Connection::session().await?).await?;
@@ -172,6 +194,72 @@ fn dialog(zenity: &[&str], kdialog: &[&str]) -> Option<String> {
 /// zenity's --text is Pango markup.
 fn markup(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+/// `hearth-agent --tasks`: the child's homework ("My homework" in the app menu). Tick tasks
+/// off (a reward arrives as extra time), or log reading.
+async fn tasks() -> zbus::Result<()> {
+    let sys = Connection::system().await?;
+    let title = "My homework";
+    let list = match LearningProxy::new(&sys).await?.tasks().await {
+        Ok(json) => serde_json::from_str::<serde_json::Value>(&json).unwrap_or_default(),
+        Err(e) => {
+            eprintln!("hearth-learning: {e}");
+            let t = "Homework isn't set up on this PC.";
+            dialog(&["--info", "--title", title, "--text", t], &["--title", title, "--msgbox", t]);
+            return Ok(());
+        }
+    };
+    let open: Vec<(String, String)> = list
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|t| t["done"] == false)
+        .map(|t| {
+            let reward = t["minutes"].as_u64().unwrap_or(0);
+            let extra = if reward > 0 { format!("  (+{reward} min)") } else { String::new() };
+            (t["id"].to_string(), format!("{}{extra}", t["text"].as_str().unwrap_or("")))
+        })
+        .collect();
+    let done_today = list.as_array().into_iter().flatten().filter(|t| t["done"] == true).count();
+    let head = match (open.len(), done_today) {
+        (0, 0) => "No homework right now. Tick \"Log reading\" if you read today.".to_string(),
+        (0, d) => format!("All done today ({d})! Tick \"Log reading\" if you read."),
+        (n, _) => format!("{n} to do. Tick what you finished."),
+    };
+    let items: Vec<(String, String)> = std::iter::once(("read".to_string(), "Log reading".to_string())).chain(open).collect();
+    let mut z = vec!["--list", "--checklist", "--title", title, "--text", &head, "--column", "Done", "--column", "id", "--column", "Task", "--hide-column", "2", "--width", "460", "--height", "360"];
+    let mut k = vec!["--title", title, "--checklist", &head];
+    for (id, text) in &items {
+        z.extend(["FALSE", id.as_str(), text.as_str()]);
+        k.extend([id.as_str(), text.as_str(), "off"]);
+    }
+    let Some(picked) = dialog(&z, &k) else { return Ok(()) };
+    let ids: Vec<&str> = picked.split(['|', ' ', '"']).filter(|s| !s.is_empty()).collect();
+    let mut replies = Vec::new();
+    let learning = LearningProxy::new(&sys).await?;
+    for id in ids.iter().filter(|i| **i != "read") {
+        if let Ok(n) = id.parse::<i64>() {
+            replies.push(learning.done(n).await.unwrap_or_else(|e| format!("Couldn't tick it off: {e}")));
+        }
+    }
+    if ids.contains(&"read") {
+        let (q, b) = ("How many minutes did you read?", "Which book? (optional)");
+        if let Some(m) = dialog(&["--entry", "--title", title, "--text", q, "--entry-text", "20"], &["--title", title, "--inputbox", q, "20"])
+            && let Ok(minutes) = m.trim().parse::<u32>()
+        {
+            let book = dialog(&["--entry", "--title", title, "--text", b], &["--title", title, "--inputbox", b]).unwrap_or_default();
+            replies.push(match EventsProxy::new(&sys).await?.report("reading", "reading", minutes.min(240), &book).await {
+                Ok(()) => format!("Logged {minutes} minutes of reading."),
+                Err(e) => format!("Couldn't log it: {e}"),
+            });
+        }
+    }
+    if !replies.is_empty() {
+        let t = replies.join("\n");
+        dialog(&["--info", "--title", title, "--text", &markup(&t)], &["--title", title, "--msgbox", &t]);
+    }
+    Ok(())
 }
 
 /// `hearth-agent --show`: the child's status window ("My screen time" in the app menu).
