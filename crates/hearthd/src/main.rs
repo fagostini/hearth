@@ -6,6 +6,7 @@ mod child;
 mod config;
 mod dns;
 mod enforce;
+mod modules;
 mod relay;
 mod router;
 mod session;
@@ -171,7 +172,9 @@ async fn main() -> anyhow::Result<()> {
     let status = api::Shared::default();
     let (api_tx, mut api_rx) = tokio::sync::mpsc::unbounded_channel();
     let conn = zbus::connection::Builder::system()
-        .serve_at("/org/hearth/Daemon1", api::Api { shared: status.clone(), tx: api_tx })
+        .serve_at("/org/hearth/Daemon1", api::Api { shared: status.clone(), tx: api_tx.clone() })
+        .serve_at("/org/hearth/Daemon1", api::Modules { tx: api_tx.clone() })
+        .serve_at("/org/hearth/Daemon1", api::Events { tx: api_tx })
         .name("org.hearth.Daemon1")
         .build()
         .await?;
@@ -182,7 +185,7 @@ async fn main() -> anyhow::Result<()> {
     loop {
         tokio::select! {
             _ = ticker.tick() => d.tick().await,
-            Some(ev) = api_rx.recv() => d.on_api(ev),
+            Some(ev) = api_rx.recv() => d.on_api(ev).await,
             Some(text) = relay_rx.recv() => d.on_phone(&text).await,
         }
     }

@@ -139,7 +139,11 @@ class Hub extends ChangeNotifier {
           },
         );
     // Ask for everything right away (the PC only sends on changes otherwise).
-    for (final ask in [rust.hello, rust.requestStatus, rust.requestRules, rust.requestHistory]) {
+    // Hello first, with the modules this app knows, so the PC knows what it may send.
+    final caps = [for (final m in modules) m.cap];
+    Future<void> hello({required String statePath, required List<int> stateKey}) =>
+        rust.hello(statePath: statePath, stateKey: stateKey, caps: caps);
+    for (final ask in [hello, rust.requestStatus, rust.requestRules, rust.requestHistory]) {
       ask(statePath: statePath, stateKey: stateKey).catchError((Object e) {
         problem = '$e';
         notifyListeners();

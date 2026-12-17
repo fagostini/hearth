@@ -116,11 +116,12 @@ fn wire__crate__api__hello_impl(
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_state_path = <String>::sse_decode(&mut deserializer);
             let api_state_key = <Vec<u8>>::sse_decode(&mut deserializer);
+            let api_caps = <Vec<String>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
                     (move || {
-                        let output_ok = crate::api::hello(api_state_path, api_state_key)?;
+                        let output_ok = crate::api::hello(api_state_path, api_state_key, api_caps)?;
                         std::result::Result::Ok(output_ok)
                     })(),
                 )

@@ -17,6 +17,12 @@ pub enum Event {
     Phones(oneshot::Sender<Vec<(String, String)>>),
     Unpair { key: String, reply: oneshot::Sender<Result<String, String>> },
     Ask { uid: u32, minutes: u32, reason: String, reply: oneshot::Sender<String> },
+    /// Modules1.Send, from a module (caller already checked).
+    ModuleSend { id: String, payload: String, reply: oneshot::Sender<Result<u32, String>> },
+    /// Modules1.Credit, from a module (caller already checked).
+    Credit { id: String, user: String, seconds: u32, reason: String, reply: oneshot::Sender<Result<(), String>> },
+    /// Events1.Report, from any session; the main loop ignores non-children.
+    Report { uid: u32, app: String, kind: String, minutes: u32, detail: String },
 }
 
 pub struct Api {
@@ -33,6 +39,92 @@ async fn root_only(hdr: &Header<'_>, conn: &Connection) -> fdo::Result<()> {
     match caller_uid(hdr, conn).await? {
         0 => Ok(()),
         _ => Err(fdo::Error::AccessDenied("only root can manage phones".into())),
+    }
+}
+
+fn clip(s: String, n: usize) -> String {
+    s.chars().filter(|c| !c.is_control()).take(n).collect()
+}
+
+async fn ask<T>(tx: &mpsc::UnboundedSender<Event>, ev: impl FnOnce(oneshot::Sender<T>) -> Event) -> fdo::Result<T> {
+    let (reply, rx) = oneshot::channel();
+    tx.send(ev(reply)).map_err(|_| fdo::Error::Failed("daemon busy".into()))?;
+    rx.await.map_err(|_| fdo::Error::Failed("no answer".into()))
+}
+
+/// org.hearth.Modules1: for module packages (see modules.rs). A call for module `id` is
+/// accepted only from the system user `hearth-<id>` or root.
+pub struct Modules {
+    pub tx: mpsc::UnboundedSender<Event>,
+}
+
+async fn module_caller(id: &str, hdr: &Header<'_>, conn: &Connection) -> fdo::Result<()> {
+    let uid = caller_uid(hdr, conn).await?;
+    if crate::modules::may_act_for(uid, id) {
+        Ok(())
+    } else {
+        Err(fdo::Error::AccessDenied(format!("only hearth-{id} can act for module {id}")))
+    }
+}
+
+#[interface(name = "org.hearth.Modules1")]
+impl Modules {
+    /// Send the parents' phones a message for this module (JSON). Goes only to phones whose
+    /// app has the module. Returns how many phones it went to.
+    async fn send(
+        &self,
+        id: String,
+        payload: String,
+        #[zbus(header)] hdr: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+    ) -> fdo::Result<u32> {
+        module_caller(&id, &hdr, conn).await?;
+        if payload.len() > crate::modules::MAX_PAYLOAD {
+            return Err(fdo::Error::LimitsExceeded("payload over 32 KiB".into()));
+        }
+        ask(&self.tx, |reply| Event::ModuleSend { id, payload, reply }).await?.map_err(fdo::Error::Failed)
+    }
+
+    /// Give a child extra time today (at most an hour per call), e.g. earned by practice.
+    /// `reason` is shown to the child.
+    async fn credit(
+        &self,
+        id: String,
+        user: String,
+        seconds: u32,
+        reason: String,
+        #[zbus(header)] hdr: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+    ) -> fdo::Result<()> {
+        module_caller(&id, &hdr, conn).await?;
+        let reason = clip(reason, 120);
+        ask(&self.tx, |reply| Event::Credit { id, user, seconds, reason, reply }).await?.map_err(fdo::Error::Failed)
+    }
+    // ponytail: AllowApp (always-allowed apps) arrives with that core feature in Phase 2.
+}
+
+/// org.hearth.Events1: learning apps in a child's session report practice (open schema).
+/// The child is the caller's UID; installed modules get it as an `Event` signal.
+pub struct Events {
+    pub tx: mpsc::UnboundedSender<Event>,
+}
+
+#[interface(name = "org.hearth.Events1")]
+impl Events {
+    /// `app`: who reports (e.g. "org.kde.gcompris"); `kind`: what happened (e.g.
+    /// "practice", "mastered"); `minutes`: time spent; `detail`: free text (e.g. "make-ten").
+    async fn report(
+        &self,
+        app: String,
+        kind: String,
+        minutes: u32,
+        detail: String,
+        #[zbus(header)] hdr: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+    ) -> fdo::Result<()> {
+        let uid = caller_uid(&hdr, conn).await?;
+        let ev = Event::Report { uid, app: clip(app, 80), kind: clip(kind, 40), minutes: minutes.min(240), detail: clip(detail, 200) };
+        self.tx.send(ev).map_err(|_| fdo::Error::Failed("daemon busy".into()))
     }
 }
 

@@ -116,10 +116,11 @@ pub fn pair(state_path: String, state_key: Vec<u8>, qr: String, phone_name: Stri
     client::pair(Path::new(&state_path), Some(&key(&state_key)?), &qr, &phone_name)
 }
 
-/// Tell the PC which protocol version and modules this app understands. The PC answers
-/// with its own (`Msg::Hello`); an older PC doesn't answer, which means protocol 1.
-pub fn hello(state_path: String, state_key: Vec<u8>) -> anyhow::Result<()> {
-    client::send(Path::new(&state_path), Some(&key(&state_key)?), Body::Hello { proto: hearth_core::PROTO, caps: vec![] })
+/// Tell the PC which protocol version and modules (`caps`, e.g. "learning.v1") this app
+/// understands. The PC answers with its own (`Msg::Hello`); an older PC doesn't answer,
+/// which means protocol 1.
+pub fn hello(state_path: String, state_key: Vec<u8>, caps: Vec<String>) -> anyhow::Result<()> {
+    client::send(Path::new(&state_path), Some(&key(&state_key)?), Body::Hello { proto: hearth_core::PROTO, caps })
 }
 
 /// Send a module's message to the PC. `payload` is JSON.

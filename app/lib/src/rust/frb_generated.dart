@@ -90,6 +90,7 @@ abstract class RustLibApi extends BaseApi {
   Future<void> crateApiHello({
     required String statePath,
     required List<int> stateKey,
+    required List<String> caps,
   });
 
   bool crateApiIsPaired({
@@ -208,6 +209,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Future<void> crateApiHello({
     required String statePath,
     required List<int> stateKey,
+    required List<String> caps,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -215,6 +217,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(statePath, serializer);
           sse_encode_list_prim_u_8_loose(stateKey, serializer);
+          sse_encode_list_String(caps, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -227,7 +230,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_AnyhowException,
         ),
         constMeta: kCrateApiHelloConstMeta,
-        argValues: [statePath, stateKey],
+        argValues: [statePath, stateKey, caps],
         apiImpl: this,
       ),
     );
@@ -235,7 +238,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiHelloConstMeta => const TaskConstMeta(
     debugName: "hello",
-    argNames: ["statePath", "stateKey"],
+    argNames: ["statePath", "stateKey", "caps"],
   );
 
   @override

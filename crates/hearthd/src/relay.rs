@@ -34,8 +34,7 @@ pub struct Hello {
     pub caps: Vec<String>,
 }
 
-/// Modules this PC has; empty until the first module ships.
-const CAPS: &[&str] = &[];
+
 
 pub struct Relay {
     url: String,
@@ -129,6 +128,19 @@ impl Relay {
         }
     }
 
+    /// Send to the phones whose last Hello passes `wanted` (phones that never sent Hello
+    /// don't). Returns how many.
+    pub fn broadcast_where(&mut self, body: Body, wanted: impl Fn(&[String]) -> bool) -> u32 {
+        let mut n = 0;
+        for i in 0..self.peers.len() {
+            if self.caps.get(&self.peers[i].public).is_some_and(|h| wanted(&h.caps)) {
+                self.seal_and_send(i, &body);
+                n += 1;
+            }
+        }
+        n
+    }
+
     /// Answer one phone only (replies to its questions). Every post counts against the
     /// relay's per-IP rate limit, which the PC and phones often share behind one router.
     pub fn send(&mut self, to: &str, body: Body) {
@@ -219,7 +231,7 @@ impl Relay {
                     let _ = self.save();
                 }
                 // Only phones that sent Hello get one back: older apps can't open it.
-                self.send(&from, Body::Hello { proto: hearth_core::PROTO, caps: CAPS.iter().map(|c| c.to_string()).collect() });
+                self.send(&from, Body::Hello { proto: hearth_core::PROTO, caps: crate::modules::caps() });
                 None
             }
             Ok(Body::Unknown) => {
@@ -331,6 +343,10 @@ mod tests {
         assert!(r.receive(&wire).is_none(), "Hello is handled by the relay, not passed on");
         let key = super::b64(&phone.public());
         assert_eq!(r.caps[&key], super::Hello { proto: 2, caps: vec!["learning.v1".into()] });
+        // Module messages go only to phones whose app has the module.
+        let msg = || Body::Module { id: "learning".into(), v: 1, payload: serde_json::json!({}) };
+        assert_eq!(r.broadcast_where(msg(), |c| c.iter().any(|c| c.starts_with("learning.v"))), 1);
+        assert_eq!(r.broadcast_where(msg(), |c| c.iter().any(|c| c.starts_with("route.v"))), 0);
         // A message type from a newer app is swallowed, not treated as tampering.
         #[derive(serde::Serialize)]
         #[serde(tag = "type", rename_all = "snake_case")]

@@ -11,7 +11,22 @@ use tracing::{error, info, warn};
 const ASK_COOLDOWN: Duration = Duration::from_secs(5 * 60);
 
 impl Daemon {
-    pub fn on_api(&mut self, ev: api::Event) {
+    pub async fn on_api(&mut self, ev: api::Event) {
+        match ev {
+            api::Event::ModuleSend { id, payload, reply } => {
+                let _ = reply.send(self.module_send(&id, &payload));
+                return;
+            }
+            api::Event::Credit { id, user, seconds, reason, reply } => {
+                let _ = reply.send(self.credit(&id, &user, seconds, &reason));
+                return;
+            }
+            api::Event::Report { uid, app, kind, minutes, detail } => {
+                self.report(uid, &app, &kind, minutes, &detail).await;
+                return;
+            }
+            _ => {}
+        }
         let (children, relay) = (&mut self.children, &mut self.relay);
         match ev {
             api::Event::Pair(reply) => {
@@ -43,6 +58,7 @@ impl Daemon {
                 };
                 let _ = reply.send(msg);
             }
+            api::Event::ModuleSend { .. } | api::Event::Credit { .. } | api::Event::Report { .. } => unreachable!("handled above"),
         }
     }
 
@@ -105,10 +121,7 @@ impl Daemon {
                     r.send(&from, hearth_core::Body::Notice { text: "That request had already expired, so nothing changed.".into() });
                 }
             }
-            hearth_core::Body::Module { id, .. } => {
-                // ponytail: no modules yet; org.hearth.Modules1 routes these once one ships.
-                warn!(module = id, "message for a module this PC doesn't have");
-            }
+            hearth_core::Body::Module { id, v, payload } => self.module_received(&id, v, &payload).await,
             _ => {}
         }
     }

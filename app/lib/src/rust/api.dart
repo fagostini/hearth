@@ -30,13 +30,18 @@ Future<void> pair({
   phoneName: phoneName,
 );
 
-/// Tell the PC which protocol version and modules this app understands. The PC answers
-/// with its own (`Msg::Hello`); an older PC doesn't answer, which means protocol 1.
-Future<void> hello({required String statePath, required List<int> stateKey}) =>
-    RustLib.instance.api.crateApiHello(
-      statePath: statePath,
-      stateKey: stateKey,
-    );
+/// Tell the PC which protocol version and modules (`caps`, e.g. "learning.v1") this app
+/// understands. The PC answers with its own (`Msg::Hello`); an older PC doesn't answer,
+/// which means protocol 1.
+Future<void> hello({
+  required String statePath,
+  required List<int> stateKey,
+  required List<String> caps,
+}) => RustLib.instance.api.crateApiHello(
+  statePath: statePath,
+  stateKey: stateKey,
+  caps: caps,
+);
 
 /// Send a module's message to the PC. `payload` is JSON.
 Future<void> sendModule({
