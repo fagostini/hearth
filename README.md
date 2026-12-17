@@ -24,7 +24,7 @@
 
 ## Features
 
-- **Screen time:** a daily limit and allowed hours per child, counted only while the child is actually using the PC (idle time doesn't count). When time runs out the session locks, then logs out.
+- **Screen time:** a daily limit and allowed hours per child, counted only while the child is actually using the PC (idle time doesn't count). When time runs out the session locks and the apps pause (frozen, nothing lost) until there is time again; with `on_limit = "logout"`, or on desktops that don't run apps in their own units, it logs out instead.
 - **Per-app limits:** minutes per day for single apps (native, Flatpak and Snap), or block an app entirely.
 - **Web filtering:** SafeSearch and blocked sites per child, through a built-in DNS resolver that applies only to that child's account.
 - **Asking for more time:** the child asks from the PC; the parent gets a notification on their phone and answers with one tap.

@@ -33,10 +33,12 @@ pub struct State {
     pub announce: bool,
     /// Wrong parent PIN guesses per child account.
     pub pin_fails: crate::pin::Limiter,
+    /// on_limit = "pause": freeze apps instead of logging out.
+    pause: bool,
 }
 
 impl State {
-    pub fn new() -> Self {
+    pub fn new(pause: bool) -> Self {
         Self {
             idle_aware: HashSet::new(),
             ending: HashMap::new(),
@@ -46,6 +48,7 @@ impl State {
             last_save: Instant::now(),
             announce: false,
             pin_fails: Default::default(),
+            pause,
         }
     }
 }
@@ -248,7 +251,19 @@ impl Daemon {
                     }
                 }
             }
+            // Wind-down: time up on a desktop with app units -> lock and freeze the apps instead
+            // of logging out; they resume with more time (or tomorrow). Always-allowed apps
+            // mode keeps its apps running instead.
+            let pause_here = st.pause && !desktops.is_empty() && desktops.iter().all(|d| app_units(d));
+            let freeze = over && pause_here && !only_allowed;
+            if freeze != apps::frozen(c.uid) {
+                info!(user = c.user, freeze, "pausing or resuming the apps");
+                if let Err(e) = apps::freeze(c.uid, freeze) {
+                    warn!(user = c.user, %e, "apps not frozen or thawed");
+                }
+            }
             if !over {
+                c.unlocks = 0;
                 c.over_since = None; // back inside the window, or a new day reset `used`
             } else if c.over_since.is_none() && !mine.is_empty() {
                 // Kept across logouts, so logging in again doesn't restart the grace period.
@@ -287,8 +302,17 @@ impl Daemon {
                     apps::kill_cgroup(&slice);
                 }
             }
+            let grace = if pause_here { Duration::MAX } else { self.grace }; // paused: never log out
             for s in mine.into_iter().filter(|_| !only_allowed) {
-                let res = match action(c.over_since.map(|t| now - t), self.grace, s.locked) {
+                let over_for = c.over_since.map(|t| now - t);
+                // Paused sessions get re-locked; a child who keeps unlocking shows up.
+                if pause_here && !s.locked && over_for.is_some_and(|t| t >= self.grace) {
+                    c.unlocks += 1;
+                    if c.unlocks >= 3 {
+                        alert(&mut c.alerted, &c.user, &mut alerts, "unlocks", "");
+                    }
+                }
+                let res = match action(over_for, grace, s.locked) {
                     Action::Nothing => continue,
                     Action::Lock => self.mgr.lock_session(&s.id).await,
                     Action::Terminate => match st.ending.get(&s.id) {
@@ -351,6 +375,15 @@ mod tests {
         assert!(!a(true, false, false, false, &["gnome"]), "no allowed apps");
         assert!(!a(true, false, false, true, &[]), "logged out");
         assert!(!a(true, false, false, true, &["gnome", "xfce"]), "a desktop without app units");
+    }
+
+    #[test]
+    fn a_paused_session_is_relocked_never_logged_out() {
+        use crate::accounting::{action, Action};
+        let hours = std::time::Duration::from_secs(10 * 3600);
+        assert!(matches!(action(Some(hours), std::time::Duration::MAX, false), Action::Lock));
+        assert!(matches!(action(Some(hours), std::time::Duration::MAX, true), Action::Nothing));
+        assert!(matches!(action(Some(hours), std::time::Duration::from_secs(60), true), Action::Terminate), "logout mode");
     }
 
     #[test]

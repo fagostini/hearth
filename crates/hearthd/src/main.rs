@@ -159,6 +159,7 @@ async fn main() -> anyhow::Result<()> {
     let cfg: config::Config = toml::from_str(&fs::read_to_string(&config_path).with_context(|| config_path.clone())?)?;
     let passwd = fs::read_to_string("/etc/passwd")?;
     let grace = Duration::from_secs(cfg.grace_seconds);
+    anyhow::ensure!(["pause", "logout"].contains(&cfg.on_limit.as_str()), "on_limit must be \"pause\" or \"logout\"");
     let group = fs::read_to_string("/etc/group")?;
 
     let store = store::Store::open(&db_path)?;
@@ -228,7 +229,7 @@ async fn main() -> anyhow::Result<()> {
         error!("{e:#}: learned app programs not loaded; apps are matched by unit name only");
         Default::default()
     });
-    let mut d = Daemon { children, store, day, relay, status, web_path, grace, conn, mgr, uids, activity, learned, enf: enforce::State::new() };
+    let mut d = Daemon { children, store, day, relay, status, web_path, grace, conn, mgr, uids, activity, learned, enf: enforce::State::new(cfg.on_limit == "pause") };
     let mut ticker = tokio::time::interval(enforce::TICK);
     loop {
         tokio::select! {

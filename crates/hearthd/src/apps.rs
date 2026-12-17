@@ -178,6 +178,23 @@ pub fn kill(t: &Target) {
     }
 }
 
+fn app_slice(uid: u32) -> PathBuf {
+    PathBuf::from(format!("/sys/fs/cgroup/user.slice/user-{uid}.slice/user@{uid}.service/app.slice"))
+}
+
+/// Is the user's app.slice frozen (cgroup v2 freezer)? Read from the kernel, not remembered,
+/// so a restart of hearthd never leaves a child's apps frozen.
+pub fn frozen(uid: u32) -> bool {
+    fs::read_to_string(app_slice(uid).join("cgroup.freeze")).is_ok_and(|s| s.trim() == "1")
+}
+
+/// Freeze (or thaw) every app of the user, apps started meanwhile included: they keep their
+/// state and simply wait. The desktop itself (session.slice) keeps running, so the lock
+/// screen works.
+pub fn freeze(uid: u32, on: bool) -> std::io::Result<()> {
+    fs::write(app_slice(uid).join("cgroup.freeze"), if on { "1" } else { "0" })
+}
+
 pub fn kill_cgroup(cg: &Path) {
     let _ = fs::write(cg.join("cgroup.kill"), "1");
 }

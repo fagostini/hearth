@@ -9,6 +9,11 @@ pub struct Config {
     /// Seconds between lock and logout once the limit is reached.
     #[serde(default = "default_grace")]
     pub grace_seconds: u64,
+    /// When time is up: "pause" (lock and freeze the apps, nothing lost; resumes with more
+    /// time) or "logout" (lock, then log out after grace_seconds). Pause needs a desktop
+    /// that runs apps in their own units; others always log out.
+    #[serde(default = "default_on_limit")]
+    pub on_limit: String,
     /// ntfy server for the parent's phone (e.g. "https://ntfy.sh"); absent = no phone.
     pub relay: Option<String>,
     #[serde(default)]
@@ -147,6 +152,10 @@ pub fn days_from(r: &hearth_core::Rules) -> anyhow::Result<[Day; 7]> {
 
 fn default_grace() -> u64 {
     60
+}
+
+fn default_on_limit() -> String {
+    "pause".into()
 }
 
 /// UID of `user` from passwd-format text.

@@ -5,6 +5,7 @@
 # ntfy server for the parent's phone (self-hosted or https://ntfy.sh). Pair with: sudo hearthd pair
 # relay = "https://ntfy.example.org"
 grace_seconds = 60   # lock -> logout delay once a limit applies
+on_limit = "pause"   # "pause": lock and freeze apps (nothing lost), or "logout"
 
 [[child]]
 user = "alice"

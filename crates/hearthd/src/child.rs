@@ -38,6 +38,8 @@ pub struct Child {
     pub alerted: std::collections::HashSet<String>,
     /// App ID -> when the tick recently started closing it, to spot reopening.
     pub closes: HashMap<String, Vec<Instant>>,
+    /// Times the child unlocked a paused session (time up, apps frozen) since time ran out.
+    pub unlocks: u32,
 }
 
 impl Child {
@@ -122,6 +124,7 @@ pub fn load(store: &store::Store, day: &str, r: config::ChildRule, uid: u32) -> 
         only_allowed: false,
         alerted: Default::default(),
         closes: Default::default(),
+        unlocks: 0,
     };
     c.set_rules(rules).with_context(|| format!("saved rules for {}", c.user))?;
     Ok(c)
@@ -294,6 +297,7 @@ mod tests {
             only_allowed: false,
             alerted: Default::default(),
             closes: Default::default(),
+            unlocks: 0,
         };
         c.rules.apps = vec![hearth_core::AppRule { app: "minecraft".into(), minutes: 60 }, hearth_core::AppRule { app: "org.vinegarhq.Sober".into(), minutes: 0 }];
         c.rules.allowed = Some(vec!["org.kde.gcompris".into()]);
