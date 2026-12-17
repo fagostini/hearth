@@ -64,6 +64,8 @@ Lost a phone? `sudo hearthd phones` lists the paired ones; `sudo hearthd unpair 
 
 Phone not at hand, or the relay down? At the PC, as a parent: `sudo hearthd grant <child> <minutes>` gives extra time today, `sudo hearthd lock <child>` / `unlock <child>` locks or frees today. `sudo hearthd pin` sets a parent PIN (4-12 digits): typed in the child's "My screen time" window, it gives more time there without the phone. Five wrong guesses block it for 15 minutes, and every use is reported to the paired phones.
 
+Your data: everything Hearth keeps is on this PC, nowhere else (the relay only passes on encrypted messages it can't read). `sudo hearthd export > hearth-export.json` writes all of it as JSON: the config, every database table (usage, rules, extra time, locks, the audit list, learned programs), the paired phones and today's blocked sites. The parent PIN appears only as "set". To delete everything, remove the package with purge (`sudo apt purge hearth`), or by hand: stop `hearthd` and `hearth-dns`, then `sudo rm -rf /etc/hearth /var/lib/hearth /var/lib/private/hearth-dns`. On the phone, uninstalling the app deletes its copy.
+
 Each child needs their own Linux account, without admin rights.
 
 ## Build

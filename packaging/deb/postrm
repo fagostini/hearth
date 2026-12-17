@@ -9,7 +9,8 @@ if [ "$1" = remove ] || [ "$1" = purge ]; then
     [ ! -f /etc/firefox/policies/policies.json.hearth-backup ] || \
         mv /etc/firefox/policies/policies.json.hearth-backup /etc/firefox/policies/policies.json || true
 fi
-# Purge: the config (written by `hearthd setup`) and the usage history and pairings.
+# Purge: the config (written by `hearthd setup`), the usage history and pairings, and the
+# resolver's cached category lists (a DynamicUser StateDirectory).
 if [ "$1" = purge ]; then
-    rm -rf /etc/hearth /var/lib/hearth
+    rm -rf /etc/hearth /var/lib/hearth /var/lib/private/hearth-dns /var/lib/hearth-dns
 fi

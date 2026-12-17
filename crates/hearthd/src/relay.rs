@@ -36,6 +36,18 @@ pub struct Hello {
 
 
 
+/// The paired phones in relay.json for `hearthd export`: names, public keys, push
+/// endpoints and what they understand. The PC's own secret key is left out.
+pub fn export(path: &Path) -> anyhow::Result<serde_json::Value> {
+    let st: State = serde_json::from_slice(&fs::read(path)?)?;
+    Ok(serde_json::json!({
+        "topic": st.topic,
+        "phones": st.peers.iter().map(|p| serde_json::json!({ "name": p.name, "public_key": p.public })).collect::<Vec<_>>(),
+        "push": st.push,
+        "caps": st.caps,
+    }))
+}
+
 pub struct Relay {
     url: String,
     path: PathBuf,

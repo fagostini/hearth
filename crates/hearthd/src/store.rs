@@ -4,6 +4,47 @@ use std::{fs, os::unix::fs::PermissionsExt, path::Path};
 
 pub struct Store(Connection);
 
+/// Everything in the database as JSON, table by table (`hearthd export`), opened read-only
+/// beside the running daemon. Every table, so new ones are never left out; the parent PIN's
+/// hash is the one value replaced.
+pub fn export(path: &Path) -> anyhow::Result<serde_json::Value> {
+    use rusqlite::types::ValueRef;
+    let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let tables: Vec<String> = db
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")?
+        .query_map([], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    let mut out = serde_json::Map::new();
+    for t in tables {
+        let mut q = db.prepare(&format!("SELECT * FROM \"{t}\""))?;
+        let cols: Vec<String> = q.column_names().map(String::from).collect();
+        let rows = q.query_map([], |r| {
+            let mut row = serde_json::Map::new();
+            for (i, c) in cols.iter().enumerate() {
+                let v = match r.get_ref(i)? {
+                    ValueRef::Null => serde_json::Value::Null,
+                    ValueRef::Integer(n) => n.into(),
+                    ValueRef::Real(f) => f.into(),
+                    ValueRef::Text(s) => String::from_utf8_lossy(s).into(),
+                    ValueRef::Blob(b) => format!("{} bytes", b.len()).into(),
+                };
+                row.insert(c.clone(), v);
+            }
+            Ok(serde_json::Value::Object(row))
+        })?;
+        let mut rows: Vec<serde_json::Value> = rows.collect::<Result<_, _>>()?;
+        if t == "setting" {
+            for r in &mut rows {
+                if r["key"] == "pin" {
+                    r["value"] = "(set; stored as a salted hash)".into();
+                }
+            }
+        }
+        out.insert(t, rows.into());
+    }
+    Ok(out.into())
+}
+
 /// Schema changes in order; `PRAGMA user_version` counts how many ran. Append, never edit:
 /// a released entry has already run on someone's PC. 1 is the 0.1 schema (IF NOT EXISTS, so
 /// a 0.1 database, which has those tables at version 0, passes through it unchanged).
@@ -240,6 +281,9 @@ mod tests {
         assert_eq!(s.setting("pin").unwrap(), None);
         s.set_setting("pin", Some("a$b")).unwrap();
         s.set_setting("pin", Some("c$d")).unwrap();
+        let x = super::export(&dir.join("h.db")).unwrap();
+        assert_eq!(x["setting"][0]["value"], "(set; stored as a salted hash)");
+        assert!(x["usage"].as_array().is_some_and(|u| !u.is_empty()) && x["audit"].is_array() && x.get("child").is_some());
         assert_eq!(s.setting("pin").unwrap().as_deref(), Some("c$d"));
         s.set_setting("pin", None).unwrap();
         assert_eq!(s.setting("pin").unwrap(), None);

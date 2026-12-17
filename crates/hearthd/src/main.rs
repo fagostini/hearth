@@ -125,6 +125,21 @@ async fn main() -> anyhow::Result<()> {
         // For PCs set up before setup offered it.
         Some("browser-policies") => return setup::browser_policies(),
         Some("phones") => return manage_phones(None).await,
+        // Everything Hearth keeps on this PC, as JSON (GDPR access; for reviewers).
+        Some("export") => {
+            let db = PathBuf::from(env::var("HEARTH_DB").unwrap_or("/var/lib/hearth/hearth.db".into()));
+            let relay = db.parent().map(|d| d.join("relay.json")).unwrap_or_default();
+            let config = env::var("HEARTH_CONFIG").unwrap_or("/etc/hearth/hearthd.toml".into());
+            let out = serde_json::json!({
+                "exported_at": chrono::Local::now().to_rfc3339(),
+                "config": fs::read_to_string(&config).ok(),
+                "database": store::export(&db).with_context(|| db.display().to_string())?,
+                "relay": relay::export(&relay).ok(),
+                "blocked_today": fs::read_to_string("/run/hearth-dns/blocked.json").ok().and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok()),
+            });
+            println!("{}", serde_json::to_string_pretty(&out)?);
+            return Ok(());
+        }
         // Without the phone (relay down, phone lost): a parent at the PC, as root.
         Some("grant") => match (env::args().nth(2), env::args().nth(3).and_then(|m| m.parse::<u32>().ok())) {
             (Some(user), Some(minutes)) => return admin("Grant", &(user, minutes)).await,
