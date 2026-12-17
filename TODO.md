@@ -4,18 +4,18 @@ State on 2026-11-26: v0.1.2 is released on GitHub (.deb, .rpm, signed APK). Linu
 
 ## Fix first
 
-- [ ] **Web filtering card shows made-up numbers.** The Today screen says "SafeSearch on · 4 sites blocked today" from demo data (`app/lib/screens.dart:320`). Either have `hearthd` count blocked lookups per child and send them with the status, or hide the card until it does.
+- [x] **Web filtering card shows made-up numbers.** Now a summary of the real rules (who is filtered, SafeSearch, blocked sites); blocked-lookup counts still need hearth-dns to count them. The Today screen says "SafeSearch on · 4 sites blocked today" from demo data (`app/lib/screens.dart:320`). Either have `hearthd` count blocked lookups per child and send them with the status, or hide the card until it does.
 
 - [x] **Watching video counts as idle.** Now counted through logind's `IdleHint` on GNOME-based desktops, and on any desktop once it has been seen idle. The hint only adds time (a child can set it).
 - [ ] Check which other desktops set `IdleHint` (KDE, Cinnamon, XFCE) and add them to the list in `crates/hearthd/src/main.rs`. Needs a real session of each: trusting one that never sets it would count an idle PC as used. Until then they're trusted once seen idle.
 - [x] **Child can squat their resolver port.** Resolver ports are now 960-988 (privileged), handed to hearth-dns in web.json; hearthd warns if `net.ipv4.ip_unprivileged_port_start` is lowered.
 - [x] **DoH via browser settings.** Setup (or `sudo hearthd browser-policies`) installs locked DoH-off policies for Firefox and Chrome-family browsers; uninstall removes them.
 - [ ] Flatpak browsers: policies live inside the Flatpak (`/var/lib/flatpak/extension/...` or `--filesystem` overrides); not covered. Lower risk: they share the host network, so the DoH host block and canary still apply.
-- [ ] **Per-app limits key on the systemd unit name**, which the child controls (terminal launch, copied `.desktop`, `systemd-run -u`). Also match `/proc/<pid>/exe` and `.flatpak-info`.
+- [x] **Per-app limits key on the systemd unit name**, which the child controls (terminal launch, copied `.desktop`, `systemd-run -u`). Also match `/proc/<pid>/exe` and `.flatpak-info`. Done: learned exe per app + Flatpak ID, across all the child's cgroups. Ceiling: a copy of a program to another path is a new exe.
 - [x] **No way to unpair a phone.** `sudo hearthd phones` / `sudo hearthd unpair <key>`.
 - [ ] Rotate the relay topic on unpair (stops a removed phone posting junk to the relay; remaining phones must be told the new topic, so it needs app support).
 - [x] Name phones at pairing: they're all "Parent's phone" now, so `hearthd phones` can only tell them apart by key.
-- [ ] **Linger survives logout.** TerminateSession leaves a lingering child's `app.slice` running; also kill it (or `SetUserLinger(uid, false)`).
+- [x] **Linger survives logout.** TerminateSession leaves a lingering child's `app.slice` running; also kill it (or `SetUserLinger(uid, false)`).
 
 ## Smaller fixes
 
@@ -25,7 +25,7 @@ Daemon:
 - [x] DNS: cap in-flight queries (128 per child).
 - [x] hearth-dns re-reads `/etc/resolv.conf` every 3 s, so roaming laptops follow the new nameserver.
 - [x] App reopened within 30 s of being closed is SIGKILLed with no SIGTERM: prune `closing` when the cgroup leaves `running()`.
-- [ ] Pairing is saved before the PC confirms; wait for its first Status.
+- [x] Pairing is saved before the PC confirms; wait for its first Status.
 
 App:
 - [x] Turning "Filter websites" off discards the block list (`app/lib/screens.dart`, `web: null`). Keep it, or confirm/Undo.
