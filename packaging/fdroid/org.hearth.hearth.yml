@@ -1,7 +1,7 @@
-# Draft for fdroiddata (metadata/org.hearth.hearth.yml). Not yet checked with `fdroid build`;
-# see README.md in this folder for what to verify before opening the merge request.
+# Draft for fdroiddata (metadata/org.hearth.hearth.yml). Builds with fdroidserver 2.4.6 (local
+# build, Dec 2026); see README.md in this folder for what's left before the merge request.
 Categories:
-  - System
+  - Digital Wellbeing
 License: GPL-3.0-only
 AuthorName: Federico Agostini
 SourceCode: https://github.com/fagostini/hearth
@@ -25,12 +25,6 @@ Builds:
     srclibs:
       - flutter@3.50.0
       - rustup@1.28.2
-    rm:
-      - app/ios
-      - app/linux
-      - app/macos
-      - app/windows
-      - app/web
     prebuild:
       - export PUB_CACHE=$(pwd)/.pub-cache
       - $$flutter$$/bin/flutter config --no-analytics

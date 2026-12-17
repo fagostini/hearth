@@ -9,13 +9,15 @@ the store listing (title, descriptions, icon, screenshots, changelogs) lives in 
 1. **Release 0.2.0 first.** The recipe builds tag `v0.2.0` with `versionCode` 5: bump
    `app/pubspec.yaml` to `version: 0.2.0+5`, tag, push. Add `changelogs/<versionCode>.txt`
    (max 500 characters) for every later release.
-2. **Check the recipe against a live fdroiddata recipe.** It follows F-Droid's usual Flutter
-   pattern (the `flutter` srclib, `PUB_CACHE` inside the source tree, `scandelete` for it), plus
-   the `rustup` srclib for the Rust bridge. When this was drafted no Flutter + Rust recipe could
-   be fetched to compare with: search fdroiddata for `rustup` and `cargokit`, and match the
-   srclib versions they pin (`flutter@…`, `rustup@…`).
-3. **Build it locally** with fdroidserver in its buildserver (or the fdroiddata CI on your fork):
-   `fdroid build -v -l org.hearth.hearth`. Things that may need adjusting:
+2. **Local build: done (17 Dec 2026).** fdroidserver 2.4.6, `fdroid lint` clean,
+   `fdroid build -v -l org.hearth.hearth` succeeded from commit e507f88 (as 0.1.3 / code 4): the
+   scanner found nothing, the unsigned APK is 67 MB. Both srclibs exist in fdroiddata
+   (`flutter`, `rustup`). Not covered: the `sudo:` block (only runs in the buildserver VM);
+   it installs a C toolchain, which Rust needs to link its build scripts.
+   To repeat it outside the buildserver: `Repo: file:///…` for a local checkout, and clone the
+   source into `build/org.hearth.hearth` first (2.4.6 reads the commit date before cloning).
+3. **The fdroiddata CI on your fork** runs the build in the real buildserver. Things that may
+   need adjusting there:
    - cargokit downloads Dart packages for its build tool and compiles the Rust crate with the
      NDK through Gradle; precompiled binaries are already off (the build log says
      "Precompiled binaries are disabled"), which F-Droid needs.
