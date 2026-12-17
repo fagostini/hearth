@@ -734,7 +734,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Rules dco_decode_rules(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 8) throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    if (arr.length != 9) throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
     return Rules(
       user: dco_decode_String(arr[0]),
       schoolMinutes: dco_decode_u_32(arr[1]),
@@ -744,6 +744,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       apps: dco_decode_list_app_rule(arr[5]),
       web: dco_decode_opt_box_autoadd_web_rule(arr[6]),
       allowed: dco_decode_list_String(arr[7]),
+      appsOnly: dco_decode_bool(arr[8]),
     );
   }
 
@@ -775,11 +776,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   WebRule dco_decode_web_rule(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 3) throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    if (arr.length != 5) throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
     return WebRule(
       safesearch: dco_decode_bool(arr[0]),
       block: dco_decode_list_String(arr[1]),
       categories: dco_decode_list_String(arr[2]),
+      allowOnly: dco_decode_bool(arr[3]),
+      allow: dco_decode_list_String(arr[4]),
     );
   }
 
@@ -1095,6 +1098,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_apps = sse_decode_list_app_rule(deserializer);
     var var_web = sse_decode_opt_box_autoadd_web_rule(deserializer);
     var var_allowed = sse_decode_list_String(deserializer);
+    var var_appsOnly = sse_decode_bool(deserializer);
     return Rules(
       user: var_user,
       schoolMinutes: var_schoolMinutes,
@@ -1104,6 +1108,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       apps: var_apps,
       web: var_web,
       allowed: var_allowed,
+      appsOnly: var_appsOnly,
     );
   }
 
@@ -1136,7 +1141,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_safesearch = sse_decode_bool(deserializer);
     var var_block = sse_decode_list_String(deserializer);
     var var_categories = sse_decode_list_String(deserializer);
-    return WebRule(safesearch: var_safesearch, block: var_block, categories: var_categories);
+    var var_allowOnly = sse_decode_bool(deserializer);
+    var var_allow = sse_decode_list_String(deserializer);
+    return WebRule(
+      safesearch: var_safesearch,
+      block: var_block,
+      categories: var_categories,
+      allowOnly: var_allowOnly,
+      allow: var_allow,
+    );
   }
 
   @protected
@@ -1414,6 +1427,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_list_app_rule(self.apps, serializer);
     sse_encode_opt_box_autoadd_web_rule(self.web, serializer);
     sse_encode_list_String(self.allowed, serializer);
+    sse_encode_bool(self.appsOnly, serializer);
   }
 
   @protected
@@ -1445,6 +1459,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.safesearch, serializer);
     sse_encode_list_String(self.block, serializer);
     sse_encode_list_String(self.categories, serializer);
+    sse_encode_bool(self.allowOnly, serializer);
+    sse_encode_list_String(self.allow, serializer);
   }
 
   @protected

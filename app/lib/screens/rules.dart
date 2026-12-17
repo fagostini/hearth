@@ -19,6 +19,7 @@ rust.Rules _copy(
   List<rust.AppRule>? apps,
   rust.WebRule? Function()? web,
   List<String>? allowed,
+  bool? appsOnly,
 }) => rust.Rules(
   user: r.user,
   schoolMinutes: school ?? r.schoolMinutes,
@@ -28,6 +29,7 @@ rust.Rules _copy(
   apps: apps ?? r.apps,
   web: web != null ? web() : r.web,
   allowed: allowed ?? r.allowed,
+  appsOnly: appsOnly ?? r.appsOnly,
 );
 
 /// Ready-made lists the PC's resolver downloads (hearth_core::CATEGORIES), in words.
@@ -52,8 +54,15 @@ final _demoRules = [
       rust.AppRule(app: 'minecraft', minutes: 60),
       rust.AppRule(app: 'org.vinegarhq.Sober', minutes: 0),
     ],
-    web: rust.WebRule(safesearch: true, block: ['tiktok.com', 'roblox.com'], categories: []),
+    web: rust.WebRule(
+      safesearch: true,
+      block: ['tiktok.com', 'roblox.com'],
+      categories: [],
+      allowOnly: false,
+      allow: [],
+    ),
     allowed: [],
+    appsOnly: false,
   ),
   rust.Rules(
     user: 'Leo',
@@ -64,6 +73,7 @@ final _demoRules = [
     apps: [],
     web: null,
     allowed: [],
+    appsOnly: false,
   ),
 ];
 
@@ -226,6 +236,18 @@ class _RulesScreenState extends State<RulesScreen> {
               ),
             ),
           ],
+          // An older PC ignores it, so it isn't offered there.
+          if (r.allowed.isNotEmpty && (h == null || h.pcProto >= 7)) ...[
+            const Divider(height: 1, color: Color(0xFFEEEFF5)),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              value: r.appsOnly,
+              onChanged: (v) => _edit(h, _copy(r, appsOnly: v)),
+              activeTrackColor: const Color(0xFF1F9A8A),
+              title: Text('Only always-allowed apps', style: body(15)),
+              subtitle: Text('All day: every other app closes, even with time left', style: body(12, color: C.muted)),
+            ),
+          ],
           Align(
             alignment: Alignment.centerLeft,
             child: TextButton(
@@ -253,7 +275,14 @@ class _RulesScreenState extends State<RulesScreen> {
                 return _edit(h, _copy(r, web: () => null));
               }
               final back =
-                  _lastWeb.remove(r.user) ?? rust.WebRule(safesearch: true, block: const [], categories: const []);
+                  _lastWeb.remove(r.user) ??
+                  rust.WebRule(
+                    safesearch: true,
+                    block: const [],
+                    categories: const [],
+                    allowOnly: false,
+                    allow: const [],
+                  );
               _edit(h, _copy(r, web: () => back));
             },
             activeTrackColor: const Color(0xFF1F9A8A),
@@ -269,15 +298,89 @@ class _RulesScreenState extends State<RulesScreen> {
                 h,
                 _copy(
                   r,
-                  web: () => rust.WebRule(safesearch: v, block: w.block, categories: w.categories),
+                  web: () => rust.WebRule(
+                    safesearch: v,
+                    block: w.block,
+                    categories: w.categories,
+                    allowOnly: w.allowOnly,
+                    allow: w.allow,
+                  ),
                 ),
               ),
               activeTrackColor: const Color(0xFF1F9A8A),
               title: Text('SafeSearch', style: body(15)),
               subtitle: Text('Google, YouTube, Bing, DuckDuckGo', style: body(12, color: C.muted)),
             ),
+            // An older PC ignores allowlist mode, so it isn't offered there.
+            if (h == null || h.pcProto >= 7) ...[
+              const Divider(height: 1, color: Color(0xFFEEEFF5)),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                value: w.allowOnly,
+                onChanged: (v) => _edit(
+                  h,
+                  _copy(
+                    r,
+                    web: () => rust.WebRule(
+                      safesearch: w.safesearch,
+                      block: w.block,
+                      categories: w.categories,
+                      allowOnly: v,
+                      allow: w.allow,
+                    ),
+                  ),
+                ),
+                activeTrackColor: const Color(0xFF1F9A8A),
+                title: Text('Only allowed sites', style: body(15)),
+                subtitle: Text('Everything else is blocked. For young children.', style: body(12, color: C.muted)),
+              ),
+            ],
+            if (w.allowOnly) ...[
+              const Divider(height: 1, color: Color(0xFFEEEFF5)),
+              const SizedBox(height: 10),
+              Text('Allowed sites', style: body(15)),
+              const SizedBox(height: 4),
+              Text(
+                'A site may need others for its pictures or videos: they show under "Blocked today" on Today.',
+                style: body(12, color: C.muted),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final d in w.allow)
+                    InputChip(
+                      label: Text(d),
+                      labelStyle: body(13, weight: 500),
+                      deleteButtonTooltipMessage: 'Stop allowing $d',
+                      onDeleted: () {
+                        _edit(
+                          h,
+                          _copy(
+                            r,
+                            web: () => rust.WebRule(
+                              safesearch: w.safesearch,
+                              block: w.block,
+                              categories: w.categories,
+                              allowOnly: w.allowOnly,
+                              allow: [...w.allow]..remove(d),
+                            ),
+                          ),
+                        );
+                        _undo('$d no longer allowed', () => _edit(h, r));
+                      },
+                    ),
+                  ActionChip(
+                    avatar: const Icon(Icons.add, size: 18),
+                    label: const Text('Allow a site'),
+                    onPressed: () => _addSite(h, r, w, allow: true),
+                  ),
+                ],
+              ),
+            ],
             // An older PC ignores categories, so they aren't offered there.
-            if (h == null || h.pcProto >= 6) ...[
+            if (!w.allowOnly && (h == null || h.pcProto >= 6)) ...[
               const Divider(height: 1, color: Color(0xFFEEEFF5)),
               const SizedBox(height: 10),
               Text('Block whole categories', style: body(15)),
@@ -303,6 +406,8 @@ class _RulesScreenState extends State<RulesScreen> {
                                 if (x != c) x,
                               if (on) c,
                             ],
+                            allowOnly: w.allowOnly,
+                            allow: w.allow,
                           ),
                         ),
                       ),
@@ -311,41 +416,45 @@ class _RulesScreenState extends State<RulesScreen> {
               ),
               const SizedBox(height: 10),
             ],
-            const Divider(height: 1, color: Color(0xFFEEEFF5)),
-            const SizedBox(height: 10),
-            Text('Blocked sites', style: body(15)),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final d in w.block)
-                  InputChip(
-                    label: Text(d),
-                    labelStyle: body(13, weight: 500),
-                    deleteButtonTooltipMessage: 'Unblock $d',
-                    onDeleted: () {
-                      _edit(
-                        h,
-                        _copy(
-                          r,
-                          web: () => rust.WebRule(
-                            safesearch: w.safesearch,
-                            block: [...w.block]..remove(d),
-                            categories: w.categories,
+            if (!w.allowOnly) ...[
+              const Divider(height: 1, color: Color(0xFFEEEFF5)),
+              const SizedBox(height: 10),
+              Text('Blocked sites', style: body(15)),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final d in w.block)
+                    InputChip(
+                      label: Text(d),
+                      labelStyle: body(13, weight: 500),
+                      deleteButtonTooltipMessage: 'Unblock $d',
+                      onDeleted: () {
+                        _edit(
+                          h,
+                          _copy(
+                            r,
+                            web: () => rust.WebRule(
+                              safesearch: w.safesearch,
+                              block: [...w.block]..remove(d),
+                              categories: w.categories,
+                              allowOnly: w.allowOnly,
+                              allow: w.allow,
+                            ),
                           ),
-                        ),
-                      );
-                      _undo('$d unblocked', () => _edit(h, r));
-                    },
+                        );
+                        _undo('$d unblocked', () => _edit(h, r));
+                      },
+                    ),
+                  ActionChip(
+                    avatar: const Icon(Icons.add, size: 18),
+                    label: const Text('Block a site'),
+                    onPressed: () => _addSite(h, r, w),
                   ),
-                ActionChip(
-                  avatar: const Icon(Icons.add, size: 18),
-                  label: const Text('Block a site'),
-                  onPressed: () => _addSite(h, r, w),
-                ),
-              ],
-            ),
+                ],
+              ),
+            ],
           ],
         ]),
       ],
@@ -452,16 +561,22 @@ class _RulesScreenState extends State<RulesScreen> {
     );
   }
 
-  Future<void> _addSite(Hub? h, rust.Rules r, rust.WebRule w) async {
-    var d = (await _ask('Block a site', 'Website', 'example.com'))?.trim().toLowerCase();
+  Future<void> _addSite(Hub? h, rust.Rules r, rust.WebRule w, {bool allow = false}) async {
+    var d = (await _ask(allow ? 'Allow a site' : 'Block a site', 'Website', 'example.com'))?.trim().toLowerCase();
     if (d == null || d.isEmpty) return;
     d = d.replaceFirst(RegExp(r'^https?://'), '').replaceFirst(RegExp(r'^www\.'), '').split('/').first;
-    if (w.block.contains(d)) return;
+    if ((allow ? w.allow : w.block).contains(d)) return;
     _edit(
       h,
       _copy(
         r,
-        web: () => rust.WebRule(safesearch: w.safesearch, block: [...w.block, d!], categories: w.categories),
+        web: () => rust.WebRule(
+          safesearch: w.safesearch,
+          block: allow ? w.block : [...w.block, d!],
+          categories: w.categories,
+          allowOnly: w.allowOnly,
+          allow: allow ? [...w.allow, d!] : w.allow,
+        ),
       ),
     );
   }

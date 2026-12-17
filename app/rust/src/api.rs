@@ -36,6 +36,8 @@ pub struct Rules {
     pub web: Option<WebRule>,
     /// Apps that stay open once the daily time is used up (protocol 4).
     pub allowed: Vec<String>,
+    /// Only `allowed` apps run, all day (protocol 7).
+    pub apps_only: bool,
 }
 
 pub struct AppRule {
@@ -49,6 +51,9 @@ pub struct WebRule {
     pub block: Vec<String>,
     /// Ready-made lists: "adult", "gambling", "social", "malware" (protocol 6).
     pub categories: Vec<String>,
+    /// Allowlist mode: only `allow` sites resolve (protocol 7).
+    pub allow_only: bool,
+    pub allow: Vec<String>,
 }
 
 pub struct DayUse {
@@ -78,8 +83,15 @@ impl From<hearth_core::Rules> for Rules {
             school_window: r.school_window,
             weekend_window: r.weekend_window,
             apps: r.apps.into_iter().map(|a| AppRule { app: a.app, minutes: a.minutes }).collect(),
-            web: r.web.map(|w| WebRule { safesearch: w.safesearch, block: w.block, categories: w.categories.unwrap_or_default() }),
+            web: r.web.map(|w| WebRule {
+                safesearch: w.safesearch,
+                block: w.block,
+                categories: w.categories.unwrap_or_default(),
+                allow_only: w.allow_only.unwrap_or(false),
+                allow: w.allow.unwrap_or_default(),
+            }),
             allowed: r.allowed.unwrap_or_default(),
+            apps_only: r.apps_only.unwrap_or(false),
         }
     }
 }
@@ -93,8 +105,15 @@ impl From<Rules> for hearth_core::Rules {
             school_window: r.school_window,
             weekend_window: r.weekend_window,
             apps: r.apps.into_iter().map(|a| hearth_core::AppRule { app: a.app, minutes: a.minutes }).collect(),
-            web: r.web.map(|w| hearth_core::WebRule { safesearch: w.safesearch, block: w.block, categories: Some(w.categories) }),
+            web: r.web.map(|w| hearth_core::WebRule {
+                safesearch: w.safesearch,
+                block: w.block,
+                categories: Some(w.categories),
+                allow_only: Some(w.allow_only),
+                allow: Some(w.allow),
+            }),
             allowed: Some(r.allowed),
+            apps_only: Some(r.apps_only),
         }
     }
 }

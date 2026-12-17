@@ -5,21 +5,43 @@ import 'package:hearth/model.dart';
 import 'package:hearth/screens.dart';
 import 'package:hearth/src/rust/api.dart' as rust;
 
-rust.Rules _r(String user, rust.WebRule? web) =>
-    rust.Rules(user: user, schoolMinutes: 60, weekendMinutes: 60, apps: const [], web: web, allowed: const []);
+rust.Rules _r(String user, rust.WebRule? web) => rust.Rules(
+  user: user,
+  schoolMinutes: 60,
+  weekendMinutes: 60,
+  apps: const [],
+  web: web,
+  allowed: const [],
+  appsOnly: false,
+);
 
 void main() {
   test('web filtering summary', () {
     expect(webSummary([_r('mia', null)]), isNull, reason: 'no child filtered: no card');
     expect(
       webSummary([
-        _r('mia', const rust.WebRule(safesearch: true, block: ['tiktok.com', 'roblox.com'], categories: [])),
-        _r('leo', const rust.WebRule(safesearch: true, block: ['tiktok.com'], categories: [])),
+        _r(
+          'mia',
+          const rust.WebRule(
+            safesearch: true,
+            block: ['tiktok.com', 'roblox.com'],
+            categories: [],
+            allowOnly: false,
+            allow: [],
+          ),
+        ),
+        _r(
+          'leo',
+          const rust.WebRule(safesearch: true, block: ['tiktok.com'], categories: [], allowOnly: false, allow: []),
+        ),
       ]),
       'Web filtering on · SafeSearch · 2 blocked sites',
     );
     expect(
-      webSummary([_r('mia', const rust.WebRule(safesearch: false, block: [], categories: [])), _r('leo', null)]),
+      webSummary([
+        _r('mia', const rust.WebRule(safesearch: false, block: [], categories: [], allowOnly: false, allow: [])),
+        _r('leo', null),
+      ]),
       'Web filtering on for 1 of 2 children · no blocked sites',
     );
     Child kid(List<String> blocked, int n) => Child(
@@ -36,7 +58,16 @@ void main() {
       blockedN: n,
     );
     final rules = [
-      _r('mia', const rust.WebRule(safesearch: true, block: ['tiktok.com', 'roblox.com'], categories: [])),
+      _r(
+        'mia',
+        const rust.WebRule(
+          safesearch: true,
+          block: ['tiktok.com', 'roblox.com'],
+          categories: [],
+          allowOnly: false,
+          allow: [],
+        ),
+      ),
     ];
     expect(
       webSummary(rules, [

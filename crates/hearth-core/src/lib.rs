@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 /// Message protocol version, sent in `Body::Hello`. 1 = before Hello existed (a peer that
 /// never sends Hello is version 1 and understands none of the variants added since).
 /// 2 = Hello, Module. 3 = Lock, Grant. 4 = Rules.allowed. 5 = Alert. 6 = WebRule.categories.
-pub const PROTO: u16 = 6;
+/// 7 = allowlist mode (Rules.apps_only, WebRule.allow_only / allow).
+pub const PROTO: u16 = 7;
 
 /// Ready-made blocklists a WebRule can turn on, by name.
 pub const CATEGORIES: &[&str] = &["adult", "gambling", "social", "malware"];
@@ -54,6 +55,24 @@ pub struct Rules {
     /// the PC then keeps what it has.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allowed: Option<Vec<String>>,
+    /// Only the `allowed` apps run, all day (not just once time is up). None: older phone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub apps_only: Option<bool>,
+}
+
+impl Rules {
+    /// Fill in what an older phone left out (it doesn't know those fields) from `old`, so
+    /// saving rules there doesn't wipe them.
+    pub fn keep_unknown(&mut self, old: &Rules) {
+        self.allowed = self.allowed.take().or_else(|| old.allowed.clone());
+        self.apps_only = self.apps_only.or(old.apps_only);
+        if let Some(w) = self.web.as_mut() {
+            let o = old.web.as_ref();
+            w.categories = w.categories.take().or_else(|| o.and_then(|o| o.categories.clone()));
+            w.allow_only = w.allow_only.or(o.and_then(|o| o.allow_only));
+            w.allow = w.allow.take().or_else(|| o.and_then(|o| o.allow.clone()));
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
@@ -72,6 +91,12 @@ pub struct WebRule {
     /// which don't know the field: the PC then keeps what it has.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub categories: Option<Vec<String>>,
+    /// Allowlist mode: only sites in `allow` (and everything under them) resolve. None:
+    /// older phone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_only: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow: Option<Vec<String>>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
@@ -169,8 +194,15 @@ mod tests {
             school_window: Some("07:00-20:30".into()),
             weekend_window: None,
             apps: vec![AppRule { app: "org.kde.konsole".into(), minutes: 0 }],
-            web: Some(WebRule { safesearch: true, block: vec!["tiktok.com".into()], categories: Some(vec!["adult".into()]) }),
+            web: Some(WebRule {
+                safesearch: true,
+                block: vec!["tiktok.com".into()],
+                categories: Some(vec!["adult".into()]),
+                allow_only: Some(true),
+                allow: Some(vec!["pbskids.org".into()]),
+            }),
             allowed: Some(vec!["org.kde.gcompris".into()]),
+            apps_only: Some(false),
         };
         let wire = Channel::new(&phone, &mut phone_peer).unwrap().seal(Body::SetRules { rules: rules.clone() }, 1).unwrap();
         assert_eq!(Channel::new(&pc, &mut pc_peer).unwrap().open::<Body>(&wire).unwrap(), Body::SetRules { rules });
@@ -180,9 +212,22 @@ mod tests {
     fn rules_from_an_older_phone_leave_allowed_unset() {
         let old: Rules = serde_json::from_str(r#"{"user":"mia","school_minutes":60,"weekend_minutes":90,"school_window":null,"weekend_window":null,"apps":[],"web":null}"#).unwrap();
         assert_eq!(old.allowed, None, "the PC keeps its list");
-        let new = Rules { allowed: Some(vec!["org.kde.gcompris".into()]), ..old };
+        let new = Rules {
+            allowed: Some(vec!["org.kde.gcompris".into()]),
+            apps_only: Some(true),
+            web: Some(WebRule { allow_only: Some(true), allow: Some(vec!["pbskids.org".into()]), ..Default::default() }),
+            ..old.clone()
+        };
         let back: Rules = serde_json::from_str(&serde_json::to_string(&new).unwrap()).unwrap();
         assert_eq!(back.allowed.as_deref(), Some(&["org.kde.gcompris".to_string()][..]));
+        // An older phone saves rules: it sends none of the newer fields, the PC keeps them.
+        let mut from_old = Rules { web: Some(WebRule { safesearch: true, ..Default::default() }), ..old };
+        from_old.keep_unknown(&new);
+        assert_eq!(from_old.allowed, new.allowed);
+        assert_eq!(from_old.apps_only, Some(true));
+        let w = from_old.web.unwrap();
+        assert_eq!((w.allow_only, w.allow.as_deref()), (Some(true), Some(&["pbskids.org".to_string()][..])));
+        assert!(w.safesearch, "what the older phone did send stays");
     }
 
     #[test]

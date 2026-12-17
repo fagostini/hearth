@@ -267,6 +267,9 @@ class Rules {
   /// Apps that stay open once the daily time is used up (protocol 4).
   final List<String> allowed;
 
+  /// Only `allowed` apps run, all day (protocol 7).
+  final bool appsOnly;
+
   const Rules({
     required this.user,
     required this.schoolMinutes,
@@ -276,6 +279,7 @@ class Rules {
     required this.apps,
     this.web,
     required this.allowed,
+    required this.appsOnly,
   });
 
   @override
@@ -287,7 +291,8 @@ class Rules {
       weekendWindow.hashCode ^
       apps.hashCode ^
       web.hashCode ^
-      allowed.hashCode;
+      allowed.hashCode ^
+      appsOnly.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -301,7 +306,8 @@ class Rules {
           weekendWindow == other.weekendWindow &&
           apps == other.apps &&
           web == other.web &&
-          allowed == other.allowed;
+          allowed == other.allowed &&
+          appsOnly == other.appsOnly;
 }
 
 class WebRule {
@@ -311,10 +317,20 @@ class WebRule {
   /// Ready-made lists: "adult", "gambling", "social", "malware" (protocol 6).
   final List<String> categories;
 
-  const WebRule({required this.safesearch, required this.block, required this.categories});
+  /// Allowlist mode: only `allow` sites resolve (protocol 7).
+  final bool allowOnly;
+  final List<String> allow;
+
+  const WebRule({
+    required this.safesearch,
+    required this.block,
+    required this.categories,
+    required this.allowOnly,
+    required this.allow,
+  });
 
   @override
-  int get hashCode => safesearch.hashCode ^ block.hashCode ^ categories.hashCode;
+  int get hashCode => safesearch.hashCode ^ block.hashCode ^ categories.hashCode ^ allowOnly.hashCode ^ allow.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -323,5 +339,7 @@ class WebRule {
           runtimeType == other.runtimeType &&
           safesearch == other.safesearch &&
           block == other.block &&
-          categories == other.categories;
+          categories == other.categories &&
+          allowOnly == other.allowOnly &&
+          allow == other.allow;
 }

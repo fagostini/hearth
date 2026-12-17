@@ -109,8 +109,9 @@ impl ChildRule {
             school_window: win(d[0].window),
             weekend_window: win(d[5].window),
             apps,
-            web: self.web.as_ref().map(|w| hearth_core::WebRule { safesearch: w.safesearch, block: w.block.clone(), categories: None }),
+            web: self.web.as_ref().map(|w| hearth_core::WebRule { safesearch: w.safesearch, block: w.block.clone(), ..Default::default() }),
             allowed: None, // set from the phone
+            apps_only: None,
         })
     }
 }
@@ -128,8 +129,9 @@ pub fn days_from(r: &hearth_core::Rules) -> anyhow::Result<[Day; 7]> {
         ensure!(a.minutes <= 1440, "a day has only 24 hours");
     }
     if let Some(w) = &r.web {
-        ensure!(w.block.len() <= 2000, "too many blocked sites");
-        for d in &w.block {
+        let allow = w.allow.as_deref().unwrap_or_default();
+        ensure!(w.block.len() <= 2000 && allow.len() <= 2000, "too many sites");
+        for d in w.block.iter().chain(allow) {
             let ok = !d.is_empty() && d.len() <= 253 && d.contains('.') && d.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-');
             ensure!(ok, "not a website address: {d:?}");
         }
@@ -213,11 +215,12 @@ mod tests {
         assert!(bad(|r| r.school_window = Some("21:00-07:00".into())));
         assert!(bad(|r| r.apps = vec![hearth_core::AppRule { app: "../etc".into(), minutes: 0 }]));
         fn web(block: &str, cat: &str) -> Option<hearth_core::WebRule> {
-            Some(hearth_core::WebRule { safesearch: true, block: vec![block.into()], categories: Some(vec![cat.into()]) })
+            Some(hearth_core::WebRule { safesearch: true, block: vec![block.into()], categories: Some(vec![cat.into()]), ..Default::default() })
         }
         assert!(bad(|r| r.web = web("bad domain", "adult")));
         assert!(bad(|r| r.web = web("*.com", "adult")));
         assert!(bad(|r| r.web = web("tiktok.com", "../etc/passwd")));
         assert!(!bad(|r| r.web = web("tiktok.com", "gambling")));
+        assert!(bad(|r| r.web = Some(hearth_core::WebRule { allow: Some(vec!["bad site".into()]), ..Default::default() })));
     }
 }

@@ -75,6 +75,8 @@ pub async fn apply_web(children: &[Child], path: &std::path::Path) {
                 safesearch: w.safesearch,
                 block: w.block.clone(),
                 categories: w.categories.clone().unwrap_or_default(),
+                allow_only: w.allow_only.unwrap_or(false),
+                allow: w.allow.clone().unwrap_or_default(),
             })
         })
         .collect();

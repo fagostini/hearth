@@ -65,6 +65,9 @@ pub struct Policy {
     pub safesearch: bool,
     /// Ready-made lists on top of `block` (hearth_core::CATEGORIES).
     pub categories: Vec<String>,
+    /// Allowlist mode: only names under `allow` resolve.
+    pub allow_only: bool,
+    pub allow: Vec<String>,
 }
 
 /// Where each category's list comes from: StevenBlack/hosts (MIT), hosts-file format,
@@ -166,6 +169,10 @@ pub struct WebPolicy {
     pub block: Vec<String>,
     #[serde(default)]
     pub categories: Vec<String>,
+    #[serde(default)]
+    pub allow_only: bool,
+    #[serde(default)]
+    pub allow: Vec<String>,
 }
 
 pub fn write_policies(path: &std::path::Path, p: &[WebPolicy]) -> anyhow::Result<()> {
@@ -252,6 +259,11 @@ fn safesearch(name: &str) -> Option<&'static str> {
 impl Policy {
     pub fn verdict(&self, name: &str) -> Verdict {
         let name = name.trim_end_matches('.').to_ascii_lowercase();
+        // Allowlist mode: anything else is blocked, and counted under its own name, so the
+        // parent sees in "Blocked today" what an allowed site also needs (its CDN, fonts).
+        if self.allow_only && !self.allow.iter().any(|d| under(&name, d)) {
+            return Verdict::Block(Some(name));
+        }
         let doh = || DOH_HOSTS.iter().any(|d| under(&name, d));
         if let Some(d) = self.block.iter().find(|d| under(&name, d)) {
             return Verdict::Block(Some(d.clone()));
@@ -463,6 +475,8 @@ pub async fn run(path: PathBuf) -> anyhow::Result<()> {
                             block: w.block.iter().map(|d| d.trim_end_matches('.').to_ascii_lowercase()).collect(),
                             safesearch: w.safesearch,
                             categories: w.categories.clone(),
+                            allow_only: w.allow_only,
+                            allow: w.allow.iter().map(|d| d.trim_end_matches('.').to_ascii_lowercase()).collect(),
                         };
                         match live.get(&(w.uid, w.port)) {
                             Some(shared) => *shared.write().unwrap() = p,
@@ -545,7 +559,7 @@ mod tests {
     use super::*;
 
     fn p() -> Policy {
-        Policy { user: "a".into(), block: vec!["tiktok.com".into()], safesearch: true, categories: vec![] }
+        Policy { user: "a".into(), block: vec!["tiktok.com".into()], safesearch: true, categories: vec![], allow_only: false, allow: vec![] }
     }
 
     #[test]
@@ -570,6 +584,12 @@ mod tests {
         assert_eq!(v("example.org"), "fwd");
         let off = Policy { safesearch: false, ..p() };
         assert!(matches!(off.verdict("www.google.com"), Verdict::Forward));
+        let only = Policy { allow_only: true, allow: vec!["pbskids.org".into(), "google.com".into()], ..p() };
+        assert!(matches!(only.verdict("www.pbskids.org"), Verdict::Forward));
+        assert!(matches!(only.verdict("Example.org."), Verdict::Block(Some(ref s)) if s == "example.org"), "counted by name");
+        assert!(matches!(only.verdict("www.google.com"), Verdict::Rewrite("forcesafesearch.google.com")), "SafeSearch still applies");
+        let empty = Policy { allow_only: true, ..p() };
+        assert!(matches!(empty.verdict("pbskids.org"), Verdict::Block(_)), "an empty allowlist allows nothing");
     }
 
     #[test]

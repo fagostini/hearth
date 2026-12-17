@@ -983,6 +983,7 @@ impl SseDecode for crate::api::Rules {
         let mut var_apps = <Vec<crate::api::AppRule>>::sse_decode(deserializer);
         let mut var_web = <Option<crate::api::WebRule>>::sse_decode(deserializer);
         let mut var_allowed = <Vec<String>>::sse_decode(deserializer);
+        let mut var_appsOnly = <bool>::sse_decode(deserializer);
         return crate::api::Rules {
             user: var_user,
             school_minutes: var_schoolMinutes,
@@ -992,6 +993,7 @@ impl SseDecode for crate::api::Rules {
             apps: var_apps,
             web: var_web,
             allowed: var_allowed,
+            apps_only: var_appsOnly,
         };
     }
 }
@@ -1028,10 +1030,14 @@ impl SseDecode for crate::api::WebRule {
         let mut var_safesearch = <bool>::sse_decode(deserializer);
         let mut var_block = <Vec<String>>::sse_decode(deserializer);
         let mut var_categories = <Vec<String>>::sse_decode(deserializer);
+        let mut var_allowOnly = <bool>::sse_decode(deserializer);
+        let mut var_allow = <Vec<String>>::sse_decode(deserializer);
         return crate::api::WebRule {
             safesearch: var_safesearch,
             block: var_block,
             categories: var_categories,
+            allow_only: var_allowOnly,
+            allow: var_allow,
         };
     }
 }
@@ -1252,6 +1258,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::Rules {
             self.apps.into_into_dart().into_dart(),
             self.web.into_into_dart().into_dart(),
             self.allowed.into_into_dart().into_dart(),
+            self.apps_only.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -1269,6 +1276,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::WebRule {
             self.safesearch.into_into_dart().into_dart(),
             self.block.into_into_dart().into_dart(),
             self.categories.into_into_dart().into_dart(),
+            self.allow_only.into_into_dart().into_dart(),
+            self.allow.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -1559,6 +1568,7 @@ impl SseEncode for crate::api::Rules {
         <Vec<crate::api::AppRule>>::sse_encode(self.apps, serializer);
         <Option<crate::api::WebRule>>::sse_encode(self.web, serializer);
         <Vec<String>>::sse_encode(self.allowed, serializer);
+        <bool>::sse_encode(self.apps_only, serializer);
     }
 }
 
@@ -1594,6 +1604,8 @@ impl SseEncode for crate::api::WebRule {
         <bool>::sse_encode(self.safesearch, serializer);
         <Vec<String>>::sse_encode(self.block, serializer);
         <Vec<String>>::sse_encode(self.categories, serializer);
+        <bool>::sse_encode(self.allow_only, serializer);
+        <Vec<String>>::sse_encode(self.allow, serializer);
     }
 }
 

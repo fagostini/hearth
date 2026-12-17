@@ -192,10 +192,13 @@ impl Daemon {
             // ponytail: a program in no app unit and never learned stays open; rare there.
             let allowed = c.rules.allowed.as_deref().unwrap_or_default();
             let desktops: Vec<&str> = mine.iter().map(|s| s.desktop.as_str()).collect();
-            let only_allowed = allowed_only(over_limit, outside_hours, c.parent_lock, !allowed.is_empty(), &desktops);
+            // Allowlist mode: the same, all day.
+            let apps_only = c.rules.apps_only == Some(true);
+            let only_allowed = allowed_only(over_limit || apps_only, outside_hours, c.parent_lock, !allowed.is_empty(), &desktops);
             if only_allowed && !c.only_allowed {
-                info!(user = c.user, "daily limit: closing all but the always-allowed apps");
-                c.answer = (c.answer.0 + 1, "Time's up. Only your always-allowed apps stay open.".into());
+                info!(user = c.user, apps_only, "closing all but the allowed apps");
+                let text = if over_limit { "Time's up. Only your always-allowed apps stay open." } else { "Only your allowed apps can be used now." };
+                c.answer = (c.answer.0 + 1, text.into());
             }
             c.only_allowed = only_allowed;
 
@@ -259,7 +262,7 @@ impl Daemon {
                 c.over_since = Some(now);
                 reached.push(c.user.clone());
             }
-            if only_allowed {
+            if only_allowed && over {
                 c.over_since = Some(now); // no lock now; a later one (bedtime) gets its full grace
             }
             let left = remaining(limit, c.used, today.window, wall.time());
