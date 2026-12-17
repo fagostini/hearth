@@ -1,0 +1,5 @@
+First F-Droid release.
+
+- Pairing is only saved once the PC answers, so an expired code no longer replaces a working pairing.
+- The web filtering card shows your real rules.
+- Per-app limits also catch apps started from a terminal or under another name (needs the matching PC update).

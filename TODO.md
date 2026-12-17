@@ -64,9 +64,9 @@ UI/UX:
 
 ### F-Droid
 - [x] Scanner without Google ML Kit (`flutter_zxing`, since 0.1.1).
-- [ ] Build recipe for `fdroiddata` (`metadata/org.hearth.hearth.yml`): Flutter from source, the Rust toolchain for `app/rust` (built through `rust_builder`), Android NDK version, `flutter build apk --split-per-abi` or a universal APK.
+- [x] Build recipe for `fdroiddata` (draft: `packaging/fdroid/org.hearth.hearth.yml`, checklist in its README; not yet built with fdroidserver) (`metadata/org.hearth.hearth.yml`): Flutter from source, the Rust toolchain for `app/rust` (built through `rust_builder`), Android NDK version, `flutter build apk --split-per-abi` or a universal APK.
 - [ ] Check the build is reproducible, or let F-Droid sign it.
-- [ ] Store listing in the repo (`fastlane/metadata/android/en-US/`): title, short and full description, changelogs, screenshots, the 512 px icon (generated from `app/assets/icon/icon.svg`).
+- [x] Store listing in the repo (`app/fastlane/metadata/android/en-US/`) (`fastlane/metadata/android/en-US/`): title, short and full description, changelogs, screenshots, the 512 px icon (generated from `app/assets/icon/icon.svg`).
 - [ ] Anti-features: none expected. The default relay is ntfy.sh (a free service) and the relay can be changed. Confirm with the F-Droid reviewers.
 - [ ] Open the merge request on gitlab.com/fdroid/fdroiddata.
 

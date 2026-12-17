@@ -1,0 +1,52 @@
+# Draft for fdroiddata (metadata/org.hearth.hearth.yml). Not yet checked with `fdroid build`;
+# see README.md in this folder for what to verify before opening the merge request.
+Categories:
+  - System
+License: GPL-3.0-only
+AuthorName: Federico Agostini
+SourceCode: https://github.com/fagostini/hearth
+IssueTracker: https://github.com/fagostini/hearth/issues
+Changelog: https://github.com/fagostini/hearth/releases
+
+AutoName: Hearth
+
+RepoType: git
+Repo: https://github.com/fagostini/hearth.git
+
+Builds:
+  - versionName: 0.2.0
+    versionCode: 5
+    commit: v0.2.0
+    subdir: app
+    sudo:
+      - apt-get update
+      - apt-get install -y build-essential
+    output: build/app/outputs/flutter-apk/app-release.apk
+    srclibs:
+      - flutter@3.50.0
+      - rustup@1.28.2
+    rm:
+      - app/ios
+      - app/linux
+      - app/macos
+      - app/windows
+      - app/web
+    prebuild:
+      - export PUB_CACHE=$(pwd)/.pub-cache
+      - $$flutter$$/bin/flutter config --no-analytics
+      - $$flutter$$/bin/flutter pub get
+    scandelete:
+      - app/.pub-cache
+    build:
+      - $$rustup$$/rustup-init.sh -y --profile minimal --default-toolchain 1.100.0
+      - source $HOME/.cargo/env
+      - rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+      - export PUB_CACHE=$(pwd)/.pub-cache
+      - $$flutter$$/bin/flutter build apk --release
+    ndk: 28.2.13676358
+
+AutoUpdateMode: Version
+UpdateCheckMode: Tags ^v[0-9.]+$
+UpdateCheckData: app/pubspec.yaml|version:\s.+\+(\d+)|.|version:\s(.+)\+
+CurrentVersion: 0.2.0
+CurrentVersionCode: 5
