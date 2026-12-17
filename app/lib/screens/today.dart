@@ -12,6 +12,7 @@ import 'request.dart';
 import 'pair.dart';
 import 'modules.dart';
 import '../modules.dart';
+import '../src/rust/api.dart' as rust;
 
 // ---------- Today ----------
 
@@ -144,8 +145,9 @@ class TodayScreen extends StatelessWidget {
           ),
           const SizedBox(height: 14),
         ],
-        // ponytail: demo only until the PC reports filtering stats.
-        if (!live)
+        // What's in force, from the rules (the PC doesn't count blocked lookups yet).
+        if (demo ? 'SafeSearch on · 4 sites blocked today' : (live ? webSummary(h.rules.values) : null)
+            case final web?)
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
             decoration: BoxDecoration(
@@ -156,7 +158,9 @@ class TodayScreen extends StatelessWidget {
               children: [
                 const Icon(Icons.shield_outlined, size: 20, color: C.muted),
                 const SizedBox(width: 12),
-                Text('SafeSearch on · 4 sites blocked today', style: body(13, color: C.muted)),
+                Expanded(
+                  child: Text(web, style: body(13, color: C.muted)),
+                ),
               ],
             ),
           ),
@@ -302,4 +306,23 @@ class _RequestCard extends StatelessWidget {
       ),
     );
   }
+}
+
+/// One line about web filtering from the children's rules; null if no child has it.
+String? webSummary(Iterable<rust.Rules> rules) {
+  final all = rules.toList();
+  final on = [for (final r in all) ?r.web];
+  if (on.isEmpty) return null;
+  final who = on.length == all.length
+      ? 'Web filtering on'
+      : 'Web filtering on for ${on.length} of ${all.length} children';
+  final safe = on.every((w) => w.safesearch)
+      ? ' · SafeSearch'
+      : (on.any((w) => w.safesearch) ? ' · SafeSearch for some' : '');
+  final sites = {for (final w in on) ...w.block}.length;
+  return '$who$safe · ${sites == 0
+      ? 'no blocked sites'
+      : sites == 1
+      ? '1 blocked site'
+      : '$sites blocked sites'}';
 }
