@@ -7,6 +7,7 @@ mod config;
 mod dns;
 mod enforce;
 mod modules;
+mod pin;
 mod relay;
 mod router;
 mod session;
@@ -53,6 +54,28 @@ fn has_sudo(user: &str) -> bool {
 
 /// One-time pairing code from the running daemon, shown as a QR code (and as text).
 /// `sudo hearthd phones` / `sudo hearthd unpair <key>`, through the running daemon.
+/// Call a root-only daemon method and print its answer.
+async fn admin<B: serde::Serialize + zbus::zvariant::DynamicType>(method: &str, args: &B) -> anyhow::Result<()> {
+    let conn = zbus::Connection::system().await?;
+    let reply = conn.call_method(Some("org.hearth.Daemon1"), "/org/hearth/Daemon1", Some("org.hearth.Daemon1"), method, args).await?;
+    println!("{}", reply.body().deserialize::<String>()?);
+    Ok(())
+}
+
+/// A line from the terminal without echoing it.
+fn read_secret(prompt: &str) -> anyhow::Result<String> {
+    use std::io::Write;
+    eprint!("{prompt}");
+    std::io::stderr().flush()?;
+    let _ = std::process::Command::new("stty").arg("-echo").status();
+    let mut s = String::new();
+    let read = std::io::stdin().read_line(&mut s);
+    let _ = std::process::Command::new("stty").arg("echo").status();
+    eprintln!();
+    read?;
+    Ok(s.trim().to_string())
+}
+
 async fn manage_phones(unpair: Option<String>) -> anyhow::Result<()> {
     let conn = zbus::Connection::system().await?;
     let call = |method: &'static str| {
@@ -102,6 +125,25 @@ async fn main() -> anyhow::Result<()> {
         // For PCs set up before setup offered it.
         Some("browser-policies") => return setup::browser_policies(),
         Some("phones") => return manage_phones(None).await,
+        // Without the phone (relay down, phone lost): a parent at the PC, as root.
+        Some("grant") => match (env::args().nth(2), env::args().nth(3).and_then(|m| m.parse::<u32>().ok())) {
+            (Some(user), Some(minutes)) => return admin("Grant", &(user, minutes)).await,
+            _ => anyhow::bail!("usage: sudo hearthd grant <child> <minutes>"),
+        },
+        Some(cmd @ ("lock" | "unlock")) => match env::args().nth(2) {
+            Some(user) => return admin("SetLock", &(user, cmd == "lock")).await,
+            None => anyhow::bail!("usage: sudo hearthd {cmd} <child>"),
+        },
+        Some("pin") => {
+            let pin = if env::args().any(|a| a == "--remove") {
+                String::new()
+            } else {
+                let a = read_secret("New parent PIN (4-12 digits): ")?;
+                anyhow::ensure!(read_secret("Again: ")? == a, "the two PINs differ, nothing changed");
+                a
+            };
+            return admin("SetPin", &(pin,)).await;
+        }
         Some("unpair") => match env::args().nth(2) {
             Some(key) if key.len() >= 4 => return manage_phones(Some(key)).await,
             _ => anyhow::bail!("usage: sudo hearthd unpair <key> (at least 4 characters, from `hearthd phones`)"),

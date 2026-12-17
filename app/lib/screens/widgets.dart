@@ -245,6 +245,8 @@ String alertText(Alert a) {
     'elsewhere' => '$name started $app another way (from a terminal or a renamed copy) after its limit.',
     'linger' => '$name set apps to keep running after logging out. Hearth turned that off.',
     'clock' => 'The PC\'s clock was changed while $name was using it.',
+    'pin' => 'The parent PIN was used on the PC to give $name ${a.app} more minutes.',
+    'pinfail' => 'Someone typed a wrong parent PIN 5 times on $name\'s account. It\'s blocked for 15 minutes.',
     _ => 'Something unusual happened on $name\'s account.',
   };
 }

@@ -19,6 +19,12 @@ pub enum Event {
     Ask { uid: u32, minutes: u32, reason: String, reply: oneshot::Sender<String> },
     /// The caller's own day and rules, in words (the child's status window).
     MyDay { uid: u32, reply: oneshot::Sender<String> },
+    /// Root only (`hearthd grant` / `unlock` / `pin`): work without the phone.
+    Grant { user: String, minutes: u32, reply: oneshot::Sender<Result<String, String>> },
+    SetLock { user: String, on: bool, reply: oneshot::Sender<Result<String, String>> },
+    SetPin { pin: String, reply: oneshot::Sender<Result<String, String>> },
+    /// A child's session: the parent typed the PIN there. Returns a sentence to show.
+    UsePin { uid: u32, pin: String, minutes: u32, reply: oneshot::Sender<String> },
     /// Modules1.Send, from a module (caller already checked).
     ModuleSend { id: String, payload: String, reply: oneshot::Sender<Result<u32, String>> },
     /// Modules1.Credit, from a module (caller already checked).
@@ -148,6 +154,38 @@ impl Api {
         let uid = caller_uid(&hdr, conn).await?;
         let (reply, rx) = oneshot::channel();
         self.tx.send(Event::MyDay { uid, reply }).map_err(|_| fdo::Error::Failed("daemon busy".into()))?;
+        rx.await.map_err(|_| fdo::Error::Failed("no answer".into()))
+    }
+
+    /// Root only: extra time for a child today, without the phone.
+    async fn grant(&self, user: String, minutes: u32, #[zbus(header)] hdr: Header<'_>, #[zbus(connection)] conn: &Connection) -> fdo::Result<String> {
+        root_only(&hdr, conn).await?;
+        let (reply, rx) = oneshot::channel();
+        self.tx.send(Event::Grant { user, minutes, reply }).map_err(|_| fdo::Error::Failed("daemon busy".into()))?;
+        rx.await.map_err(|_| fdo::Error::Failed("no answer".into()))?.map_err(fdo::Error::Failed)
+    }
+
+    /// Root only: lock a child for the rest of today, or lift that lock.
+    async fn set_lock(&self, user: String, on: bool, #[zbus(header)] hdr: Header<'_>, #[zbus(connection)] conn: &Connection) -> fdo::Result<String> {
+        root_only(&hdr, conn).await?;
+        let (reply, rx) = oneshot::channel();
+        self.tx.send(Event::SetLock { user, on, reply }).map_err(|_| fdo::Error::Failed("daemon busy".into()))?;
+        rx.await.map_err(|_| fdo::Error::Failed("no answer".into()))?.map_err(fdo::Error::Failed)
+    }
+
+    /// Root only: set the parent PIN (4-12 digits), or remove it with "".
+    async fn set_pin(&self, pin: String, #[zbus(header)] hdr: Header<'_>, #[zbus(connection)] conn: &Connection) -> fdo::Result<String> {
+        root_only(&hdr, conn).await?;
+        let (reply, rx) = oneshot::channel();
+        self.tx.send(Event::SetPin { pin, reply }).map_err(|_| fdo::Error::Failed("daemon busy".into()))?;
+        rx.await.map_err(|_| fdo::Error::Failed("no answer".into()))?.map_err(fdo::Error::Failed)
+    }
+
+    /// The parent typed the PIN in the child's session: more time for the caller.
+    async fn use_pin(&self, pin: String, minutes: u32, #[zbus(header)] hdr: Header<'_>, #[zbus(connection)] conn: &Connection) -> fdo::Result<String> {
+        let uid = caller_uid(&hdr, conn).await?;
+        let (reply, rx) = oneshot::channel();
+        self.tx.send(Event::UsePin { uid, pin, minutes, reply }).map_err(|_| fdo::Error::Failed("daemon busy".into()))?;
         rx.await.map_err(|_| fdo::Error::Failed("no answer".into()))
     }
 

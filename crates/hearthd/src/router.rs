@@ -26,6 +26,33 @@ impl Daemon {
                 self.report(uid, &app, &kind, minutes, &detail).await;
                 return;
             }
+            api::Event::Grant { user, minutes, reply } => {
+                let res = self.give_time(&user, minutes, "at the PC").await.map(|m| format!("Gave {user} {m} more minutes today."));
+                let _ = reply.send(res);
+                return;
+            }
+            api::Event::SetLock { user, on, reply } => {
+                let res = self.set_lock(&user, on, "at the PC").await.map(|()| {
+                    if on { format!("{user} is locked for the rest of today.") } else { format!("{user} is unlocked.") }
+                });
+                let _ = reply.send(res);
+                return;
+            }
+            api::Event::SetPin { pin, reply } => {
+                let res = if pin.is_empty() {
+                    self.store.set_setting("pin", None).map(|()| "Parent PIN removed.".to_string())
+                } else if !crate::pin::valid(&pin) {
+                    Err(anyhow::anyhow!("The PIN must be 4 to 12 digits."))
+                } else {
+                    self.store.set_setting("pin", Some(&crate::pin::make(&pin))).map(|()| "Parent PIN set.".to_string())
+                };
+                let _ = reply.send(res.map_err(|e| format!("{e:#}")));
+                return;
+            }
+            api::Event::UsePin { uid, pin, minutes, reply } => {
+                let _ = reply.send(self.use_pin(uid, &pin, minutes).await);
+                return;
+            }
             _ => {}
         }
         let (children, relay) = (&mut self.children, &mut self.relay);
@@ -69,7 +96,13 @@ impl Daemon {
                 };
                 let _ = reply.send(msg);
             }
-            api::Event::ModuleSend { .. } | api::Event::Credit { .. } | api::Event::Report { .. } => unreachable!("handled above"),
+            api::Event::ModuleSend { .. }
+            | api::Event::Credit { .. }
+            | api::Event::Report { .. }
+            | api::Event::Grant { .. }
+            | api::Event::SetLock { .. }
+            | api::Event::SetPin { .. }
+            | api::Event::UsePin { .. } => unreachable!("handled above"),
         }
     }
 
@@ -137,38 +170,98 @@ impl Daemon {
             }
             hearth_core::Body::Module { id, v, payload } => self.module_received(&id, v, &payload).await,
             hearth_core::Body::Lock { user, on } => {
-                let Some(c) = children.iter_mut().find(|c| c.user == user) else {
-                    r.send(&from, hearth_core::Body::Notice { text: format!("No child called {user} on this PC.") });
-                    return;
-                };
-                if c.parent_lock != on {
-                    c.parent_lock = on;
-                    if let Err(e) = store.set_parent_lock(&self.day, c.uid, on) {
-                        error!(user, "{e:#}: lock applied but not saved");
-                    }
-                    info!(user, on, "parent lock from the phone");
-                    let text = if on { "Your parent locked the PC for today." } else { "Your parent unlocked the PC." };
-                    c.answer = (c.answer.0 + 1, text.into());
+                if let Err(e) = self.set_lock(&user, on, "from the phone").await {
+                    self.notice(&from, e);
                 }
-                self.enf.announce = true;
-                self.tick().await; // lock (or free) the session now, not at the next tick
             }
             hearth_core::Body::Grant { user, minutes } => {
-                let Some(c) = children.iter_mut().find(|c| c.user == user) else {
-                    r.send(&from, hearth_core::Body::Notice { text: format!("No child called {user} on this PC.") });
-                    return;
-                };
-                let m = minutes.min(240);
-                c.bonus += Duration::from_secs(m as u64 * 60);
-                if let Err(e) = store.save_bonus(&self.day, c.uid, c.bonus.as_secs()) {
-                    error!(user, "{e:#}: extra time applied but not saved");
+                if let Err(e) = self.give_time(&user, minutes, "from the phone").await {
+                    self.notice(&from, e);
                 }
-                info!(user, minutes = m, "parent gave time from the phone");
-                c.answer = (c.answer.0 + 1, format!("Your parent gave you {m} more minutes."));
-                self.enf.announce = true;
-                self.tick().await;
             }
             _ => {}
+        }
+    }
+
+    fn notice(&mut self, to: &str, text: String) {
+        if let Some(r) = self.relay.as_mut() {
+            r.send(to, hearth_core::Body::Notice { text });
+        }
+    }
+
+    /// Extra time for a child today (phone, `hearthd grant` or the parent PIN), applied on the
+    /// spot. Returns the minutes given (at most 4 h at once).
+    pub async fn give_time(&mut self, user: &str, minutes: u32, via: &str) -> Result<u32, String> {
+        let day = self.day.clone();
+        let Some(c) = self.children.iter_mut().find(|c| c.user == user) else { return Err(format!("No child called {user} on this PC.")) };
+        let m = minutes.min(240);
+        c.bonus += Duration::from_secs(m as u64 * 60);
+        if let Err(e) = self.store.save_bonus(&day, c.uid, c.bonus.as_secs()) {
+            error!(user, "{e:#}: extra time applied but not saved");
+        }
+        info!(user, minutes = m, via, "parent gave time");
+        c.answer = (c.answer.0 + 1, format!("Your parent gave you {m} more minutes."));
+        self.enf.announce = true;
+        self.tick().await; // free the session now, not at the next tick
+        Ok(m)
+    }
+
+    /// Lock a child for the rest of today, or lift that lock, applied on the spot.
+    pub async fn set_lock(&mut self, user: &str, on: bool, via: &str) -> Result<(), String> {
+        let day = self.day.clone();
+        let Some(c) = self.children.iter_mut().find(|c| c.user == user) else { return Err(format!("No child called {user} on this PC.")) };
+        if c.parent_lock != on {
+            c.parent_lock = on;
+            if let Err(e) = self.store.set_parent_lock(&day, c.uid, on) {
+                error!(user, "{e:#}: lock applied but not saved");
+            }
+            info!(user, on, via, "parent lock");
+            let text = if on { "Your parent locked the PC for today." } else { "Your parent unlocked the PC." };
+            c.answer = (c.answer.0 + 1, text.into());
+        }
+        self.enf.announce = true;
+        self.tick().await; // lock (or free) the session now, not at the next tick
+        Ok(())
+    }
+
+    /// The parent PIN typed in a child's session. Every use and every lockout is reported to
+    /// the phones, so a child who learned the PIN shows up.
+    async fn use_pin(&mut self, uid: u32, pin: &str, minutes: u32) -> String {
+        let Some(user) = self.children.iter().find(|c| c.uid == uid).map(|c| c.user.clone()) else {
+            return "Hearth doesn't limit this account.".into();
+        };
+        let stored = match self.store.setting("pin") {
+            Ok(Some(s)) => s,
+            Ok(None) => return "No parent PIN is set on this PC. A parent can set one with: sudo hearthd pin".into(),
+            Err(e) => {
+                error!("{e:#}: PIN not read");
+                return "Couldn't check the PIN.".into();
+            }
+        };
+        let now = Instant::now();
+        if !self.enf.pin_fails.open(uid, now) {
+            return "Too many wrong PINs. Try again in 15 minutes.".into();
+        }
+        let alert = |kind: &str, app: String| hearth_core::Body::Alert { user: user.clone(), kind: kind.into(), app };
+        if !crate::pin::check(&stored, pin) {
+            warn!(user, "wrong parent PIN");
+            if self.enf.pin_fails.fail(uid, now) {
+                if let Some(r) = self.relay.as_mut() {
+                    r.broadcast_where(alert("pinfail", String::new()), |h| h.proto >= 5);
+                }
+                return "Too many wrong PINs. Try again in 15 minutes.".into();
+            }
+            return "That's not the PIN.".into();
+        }
+        self.enf.pin_fails.ok(uid);
+        match self.give_time(&user, minutes.clamp(5, 120), "with the parent PIN").await {
+            Ok(m) => {
+                if let Some(r) = self.relay.as_mut() {
+                    r.broadcast_where(alert("pin", m.to_string()), |h| h.proto >= 5);
+                }
+                format!("PIN accepted: {m} more minutes.")
+            }
+            Err(e) => e,
         }
     }
 }

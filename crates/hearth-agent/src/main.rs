@@ -12,6 +12,7 @@ trait Daemon {
     fn status(&self) -> zbus::Result<(i64, String, String)>;
     fn request_extension(&self, minutes: u32, reason: &str) -> zbus::Result<String>;
     fn my_day(&self) -> zbus::Result<String>;
+    fn use_pin(&self, pin: &str, minutes: u32) -> zbus::Result<String>;
 }
 
 #[proxy(
@@ -208,11 +209,26 @@ async fn show() -> zbus::Result<()> {
         return Ok(());
     };
     let minutes: u32 = minutes.parse().unwrap_or(ASK_MINUTES);
-    let why = "Why? Your parent sees this on their phone (optional).";
-    let Some(reason) = dialog(&["--entry", "--title", ask, "--text", why], &["--title", ask, "--inputbox", why]) else {
-        return Ok(());
+    // The phone, or (phone not at hand) a parent types the PIN right here.
+    let how = "Send the request to your parent's phone, or is a parent here to type the PIN?";
+    let (phone, pin) = ("Ask the phone", "Parent PIN");
+    let reply = if dialog(
+        &["--question", "--title", ask, "--text", how, "--ok-label", phone, "--cancel-label", pin],
+        &["--title", ask, "--yes-label", phone, "--no-label", pin, "--yesno", how],
+    )
+    .is_some()
+    {
+        let why = "Why? Your parent sees this on their phone (optional).";
+        let Some(reason) = dialog(&["--entry", "--title", ask, "--text", why], &["--title", ask, "--inputbox", why]) else {
+            return Ok(());
+        };
+        daemon.request_extension(minutes, &reason).await.unwrap_or_else(|e| format!("Couldn't ask: {e}"))
+    } else {
+        let Some(code) = dialog(&["--password", "--title", pin], &["--title", pin, "--password", "Parent PIN"]) else {
+            return Ok(());
+        };
+        daemon.use_pin(&code, minutes).await.unwrap_or_else(|e| format!("Couldn't check the PIN: {e}"))
     };
-    let reply = daemon.request_extension(minutes, &reason).await.unwrap_or_else(|e| format!("Couldn't ask: {e}"));
     dialog(&["--info", "--title", ask, "--text", &markup(&reply)], &["--title", ask, "--msgbox", &reply]);
     Ok(())
 }

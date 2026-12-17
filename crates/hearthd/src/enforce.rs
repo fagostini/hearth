@@ -31,6 +31,8 @@ pub struct State {
     last_save: Instant,
     /// Send the phones a status after this tick (a parent's change took effect).
     pub announce: bool,
+    /// Wrong parent PIN guesses per child account.
+    pub pin_fails: crate::pin::Limiter,
 }
 
 impl State {
@@ -43,6 +45,7 @@ impl State {
             last_wall: chrono::Local::now(),
             last_save: Instant::now(),
             announce: false,
+            pin_fails: Default::default(),
         }
     }
 }

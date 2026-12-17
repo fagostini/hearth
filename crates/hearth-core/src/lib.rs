@@ -159,8 +159,9 @@ pub enum Body {
     /// module's crate defines it. Only sent to a peer whose `caps` list `id`.
     Module { id: String, v: u16, payload: serde_json::Value },
     /// PC -> phone (protocol 5): a child seems to be getting around the rules. The phone
-    /// words it from `kind` ("reopen", "elsewhere", "linger", "clock"; others: a generic
-    /// line) and `app` (a desktop app ID, or empty). Sent once per kind and app a day.
+    /// words it from `kind` ("reopen", "elsewhere", "linger", "clock", "pin" with the minutes
+    /// in `app`, "pinfail"; others: a generic line) and `app` (a desktop app ID, or empty).
+    /// Tamper alerts go out once per kind and app a day; "pin" every time.
     Alert { user: String, kind: String, app: String },
     /// Phone -> PC (protocol 3): lock a child for the rest of today (`on`), or lift that lock.
     Lock { user: String, on: bool },

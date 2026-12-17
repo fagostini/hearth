@@ -62,6 +62,8 @@ Web filtering works through DNS, so setup also turns off browsers' own encrypted
 
 Lost a phone? `sudo hearthd phones` lists the paired ones; `sudo hearthd unpair <key>` removes one, after which it can neither see nor change anything on the PC.
 
+Phone not at hand, or the relay down? At the PC, as a parent: `sudo hearthd grant <child> <minutes>` gives extra time today, `sudo hearthd lock <child>` / `unlock <child>` locks or frees today. `sudo hearthd pin` sets a parent PIN (4-12 digits): typed in the child's "My screen time" window, it gives more time there without the phone. Five wrong guesses block it for 15 minutes, and every use is reported to the paired phones.
+
 Each child needs their own Linux account, without admin rights.
 
 ## Build
