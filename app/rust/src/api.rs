@@ -93,6 +93,8 @@ pub enum Msg {
     Rules { children: Vec<Rules> },
     /// Something the PC wants the parent to read (e.g. why a change was refused).
     Notice { text: String },
+    /// The PC's answer to `hello`: its protocol version and the modules it has.
+    Hello { proto: u16, caps: Vec<String> },
     /// Connected to the relay again.
     Online,
     /// Can't reach the relay; retrying.
@@ -110,6 +112,12 @@ pub fn is_paired(state_path: String, state_key: Vec<u8>) -> bool {
 
 pub fn pair(state_path: String, state_key: Vec<u8>, qr: String, phone_name: String) -> anyhow::Result<()> {
     client::pair(Path::new(&state_path), Some(&key(&state_key)?), &qr, &phone_name)
+}
+
+/// Tell the PC which protocol version and modules this app understands. The PC answers
+/// with its own (`Msg::Hello`); an older PC doesn't answer, which means protocol 1.
+pub fn hello(state_path: String, state_key: Vec<u8>) -> anyhow::Result<()> {
+    client::send(Path::new(&state_path), Some(&key(&state_key)?), Body::Hello { proto: hearth_core::PROTO, caps: vec![] })
 }
 
 pub fn request_status(state_path: String, state_key: Vec<u8>) -> anyhow::Result<()> {
@@ -174,6 +182,7 @@ fn to_msg(body: Body) -> Option<Msg> {
                 },
                 Body::Rules { children } => Msg::Rules { children: children.into_iter().map(Rules::from).collect() },
                 Body::Notice { text } => Msg::Notice { text },
+                Body::Hello { proto, caps } => Msg::Hello { proto, caps },
         _ => return None,
     })
 }

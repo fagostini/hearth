@@ -21,7 +21,21 @@ struct State {
     /// Phone public key -> UnifiedPush endpoint (wake-ups while the app is closed).
     #[serde(default)]
     push: std::collections::HashMap<String, String>,
+    /// Phone public key -> what its last Hello said it understands. A phone missing here
+    /// is protocol 1: send it nothing newer than the variants that existed then.
+    #[serde(default)]
+    caps: std::collections::HashMap<String, Hello>,
 }
+
+/// What a phone's Hello said.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Hello {
+    pub proto: u16,
+    pub caps: Vec<String>,
+}
+
+/// Modules this PC has; empty until the first module ships.
+const CAPS: &[&str] = &[];
 
 pub struct Relay {
     url: String,
@@ -30,6 +44,7 @@ pub struct Relay {
     topic: String,
     peers: Vec<Peer>,
     push: std::collections::HashMap<String, String>,
+    caps: std::collections::HashMap<String, Hello>,
     offer: Option<(PairOffer, Instant)>,
 }
 
@@ -43,28 +58,28 @@ fn b64(b: &[u8]) -> String {
 
 impl Relay {
     pub fn open(url: &str, path: &Path) -> Result<Self> {
-        let (identity, topic, peers, push) = match fs::read_to_string(path) {
+        let (identity, topic, peers, push, caps) = match fs::read_to_string(path) {
             Ok(s) => {
                 let st: State = serde_json::from_str(&s).context("relay.json")?;
                 let key = {
                     use base64::Engine;
                     base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(&st.identity)?
                 };
-                (Identity::from_bytes(key.try_into().map_err(|_| anyhow::anyhow!("bad key"))?), st.topic, st.peers, st.push)
+                (Identity::from_bytes(key.try_into().map_err(|_| anyhow::anyhow!("bad key"))?), st.topic, st.peers, st.push, st.caps)
             }
             Err(_) => {
                 let id = Identity::generate();
                 let topic = PairOffer::new(&id, url, None).topic;
-                (id, topic, Vec::new(), Default::default())
+                (id, topic, Vec::new(), Default::default(), Default::default())
             }
         };
-        let r = Self { url: url.trim_end_matches('/').into(), path: path.into(), identity, topic, peers, push, offer: None };
+        let r = Self { url: url.trim_end_matches('/').into(), path: path.into(), identity, topic, peers, push, caps, offer: None };
         r.save()?;
         Ok(r)
     }
 
     fn save(&self) -> Result<()> {
-        let st = State { identity: b64(&self.identity.to_bytes()), topic: self.topic.clone(), peers: self.peers.clone(), push: self.push.clone() };
+        let st = State { identity: b64(&self.identity.to_bytes()), topic: self.topic.clone(), peers: self.peers.clone(), push: self.push.clone(), caps: self.caps.clone() };
         hearth_core::replace_file(&self.path, &serde_json::to_vec_pretty(&st)?)?; // a crash never leaves half a key file
         Ok(())
     }
@@ -93,6 +108,7 @@ impl Relay {
         };
         let gone = self.peers.remove(i);
         self.push.remove(&gone.public);
+        self.caps.remove(&gone.public);
         self.save().map_err(|e| format!("{e:#}"))?;
         info!(phone = gone.name, key = &gone.public[..8.min(gone.public.len())], "phone unpaired");
         Ok(gone.public)
@@ -195,6 +211,21 @@ impl Relay {
                 let _ = self.save();
                 None
             }
+            Ok(Body::Hello { proto, caps }) => {
+                let hello = Hello { proto, caps };
+                if self.caps.get(&from) != Some(&hello) {
+                    info!(phone = from.get(..8).unwrap_or(""), proto, caps = ?hello.caps, "phone hello");
+                    self.caps.insert(from.clone(), hello);
+                    let _ = self.save();
+                }
+                // Only phones that sent Hello get one back: older apps can't open it.
+                self.send(&from, Body::Hello { proto: hearth_core::PROTO, caps: CAPS.iter().map(|c| c.to_string()).collect() });
+                None
+            }
+            Ok(Body::Unknown) => {
+                info!(phone = from.get(..8).unwrap_or(""), "message type from a newer app ignored");
+                None
+            }
             Ok(b) => Some((from, b)),
             Err(e) => {
                 warn!(%e, "message from phone rejected");
@@ -283,6 +314,35 @@ mod tests {
         assert!(super::push_endpoint_ok("https://ntfy.sh/upAbC123?up=1"));
         assert!(!super::push_endpoint_ok("file:///etc/shadow"));
         assert!(!super::push_endpoint_ok("https://x y"));
+    }
+
+    #[test]
+    fn hello_is_remembered_per_phone() {
+        use hearth_core::{Body, Channel, Identity, Peer};
+        let dir = std::env::temp_dir().join(format!("hearth-hello-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("relay.json");
+        let mut r = super::Relay::open("https://relay.example", &path).unwrap();
+        let phone = Identity::generate();
+        let peer = |k: &[u8]| Peer { public: super::b64(k), name: "p".into(), sent: 0, received: 0, seen: 0 };
+        r.peers.push(peer(&phone.public()));
+        let mut to_pc = peer(&r.identity.public());
+        let wire = Channel::new(&phone, &mut to_pc).unwrap().seal(Body::Hello { proto: 2, caps: vec!["learning.v1".into()] }, 1).unwrap();
+        assert!(r.receive(&wire).is_none(), "Hello is handled by the relay, not passed on");
+        let key = super::b64(&phone.public());
+        assert_eq!(r.caps[&key], super::Hello { proto: 2, caps: vec!["learning.v1".into()] });
+        // A message type from a newer app is swallowed, not treated as tampering.
+        #[derive(serde::Serialize)]
+        #[serde(tag = "type", rename_all = "snake_case")]
+        enum Future {
+            LockNow,
+        }
+        let wire = Channel::new(&phone, &mut to_pc).unwrap().seal(Future::LockNow, 2).unwrap();
+        assert!(r.receive(&wire).is_none());
+        assert_eq!(super::Relay::open("https://relay.example", &path).unwrap().caps.len(), 1, "persisted");
+        r.unpair(&key).unwrap();
+        assert!(r.caps.is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

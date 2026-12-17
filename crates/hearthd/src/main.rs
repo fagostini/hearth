@@ -407,6 +407,10 @@ async fn main() -> anyhow::Result<()> {
                             r.send(&from, hearth_core::Body::Notice { text: "That request had already expired, so nothing changed.".into() });
                         }
                     }
+                    hearth_core::Body::Module { id, .. } => {
+                        // ponytail: no modules yet; org.hearth.Modules1 routes these once one ships.
+                        warn!(module = id, "message for a module this PC doesn't have");
+                    }
                     _ => {}
                 }
                 continue;

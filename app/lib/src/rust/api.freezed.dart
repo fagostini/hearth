@@ -56,7 +56,7 @@ extension MsgPatterns on Msg {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( Msg_Status value)?  status,TResult Function( Msg_Request value)?  request,TResult Function( Msg_History value)?  history,TResult Function( Msg_Rules value)?  rules,TResult Function( Msg_Notice value)?  notice,TResult Function( Msg_Online value)?  online,TResult Function( Msg_Problem value)?  problem,required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( Msg_Status value)?  status,TResult Function( Msg_Request value)?  request,TResult Function( Msg_History value)?  history,TResult Function( Msg_Rules value)?  rules,TResult Function( Msg_Notice value)?  notice,TResult Function( Msg_Hello value)?  hello,TResult Function( Msg_Online value)?  online,TResult Function( Msg_Problem value)?  problem,required TResult orElse(),}){
 final _that = this;
 switch (_that) {
 case Msg_Status() when status != null:
@@ -64,7 +64,8 @@ return status(_that);case Msg_Request() when request != null:
 return request(_that);case Msg_History() when history != null:
 return history(_that);case Msg_Rules() when rules != null:
 return rules(_that);case Msg_Notice() when notice != null:
-return notice(_that);case Msg_Online() when online != null:
+return notice(_that);case Msg_Hello() when hello != null:
+return hello(_that);case Msg_Online() when online != null:
 return online(_that);case Msg_Problem() when problem != null:
 return problem(_that);case _:
   return orElse();
@@ -84,7 +85,7 @@ return problem(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( Msg_Status value)  status,required TResult Function( Msg_Request value)  request,required TResult Function( Msg_History value)  history,required TResult Function( Msg_Rules value)  rules,required TResult Function( Msg_Notice value)  notice,required TResult Function( Msg_Online value)  online,required TResult Function( Msg_Problem value)  problem,}){
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( Msg_Status value)  status,required TResult Function( Msg_Request value)  request,required TResult Function( Msg_History value)  history,required TResult Function( Msg_Rules value)  rules,required TResult Function( Msg_Notice value)  notice,required TResult Function( Msg_Hello value)  hello,required TResult Function( Msg_Online value)  online,required TResult Function( Msg_Problem value)  problem,}){
 final _that = this;
 switch (_that) {
 case Msg_Status():
@@ -92,7 +93,8 @@ return status(_that);case Msg_Request():
 return request(_that);case Msg_History():
 return history(_that);case Msg_Rules():
 return rules(_that);case Msg_Notice():
-return notice(_that);case Msg_Online():
+return notice(_that);case Msg_Hello():
+return hello(_that);case Msg_Online():
 return online(_that);case Msg_Problem():
 return problem(_that);}
 }
@@ -108,7 +110,7 @@ return problem(_that);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( Msg_Status value)?  status,TResult? Function( Msg_Request value)?  request,TResult? Function( Msg_History value)?  history,TResult? Function( Msg_Rules value)?  rules,TResult? Function( Msg_Notice value)?  notice,TResult? Function( Msg_Online value)?  online,TResult? Function( Msg_Problem value)?  problem,}){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( Msg_Status value)?  status,TResult? Function( Msg_Request value)?  request,TResult? Function( Msg_History value)?  history,TResult? Function( Msg_Rules value)?  rules,TResult? Function( Msg_Notice value)?  notice,TResult? Function( Msg_Hello value)?  hello,TResult? Function( Msg_Online value)?  online,TResult? Function( Msg_Problem value)?  problem,}){
 final _that = this;
 switch (_that) {
 case Msg_Status() when status != null:
@@ -116,7 +118,8 @@ return status(_that);case Msg_Request() when request != null:
 return request(_that);case Msg_History() when history != null:
 return history(_that);case Msg_Rules() when rules != null:
 return rules(_that);case Msg_Notice() when notice != null:
-return notice(_that);case Msg_Online() when online != null:
+return notice(_that);case Msg_Hello() when hello != null:
+return hello(_that);case Msg_Online() when online != null:
 return online(_that);case Msg_Problem() when problem != null:
 return problem(_that);case _:
   return null;
@@ -135,14 +138,15 @@ return problem(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( List<Kid> children)?  status,TResult Function( String id,  String user,  int minutes,  String reason)?  request,TResult Function( List<ChildHistory> children)?  history,TResult Function( List<Rules> children)?  rules,TResult Function( String text)?  notice,TResult Function()?  online,TResult Function( String text)?  problem,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( List<Kid> children)?  status,TResult Function( String id,  String user,  int minutes,  String reason)?  request,TResult Function( List<ChildHistory> children)?  history,TResult Function( List<Rules> children)?  rules,TResult Function( String text)?  notice,TResult Function( int proto,  List<String> caps)?  hello,TResult Function()?  online,TResult Function( String text)?  problem,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case Msg_Status() when status != null:
 return status(_that.children);case Msg_Request() when request != null:
 return request(_that.id,_that.user,_that.minutes,_that.reason);case Msg_History() when history != null:
 return history(_that.children);case Msg_Rules() when rules != null:
 return rules(_that.children);case Msg_Notice() when notice != null:
-return notice(_that.text);case Msg_Online() when online != null:
+return notice(_that.text);case Msg_Hello() when hello != null:
+return hello(_that.proto,_that.caps);case Msg_Online() when online != null:
 return online();case Msg_Problem() when problem != null:
 return problem(_that.text);case _:
   return orElse();
@@ -162,14 +166,15 @@ return problem(_that.text);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( List<Kid> children)  status,required TResult Function( String id,  String user,  int minutes,  String reason)  request,required TResult Function( List<ChildHistory> children)  history,required TResult Function( List<Rules> children)  rules,required TResult Function( String text)  notice,required TResult Function()  online,required TResult Function( String text)  problem,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( List<Kid> children)  status,required TResult Function( String id,  String user,  int minutes,  String reason)  request,required TResult Function( List<ChildHistory> children)  history,required TResult Function( List<Rules> children)  rules,required TResult Function( String text)  notice,required TResult Function( int proto,  List<String> caps)  hello,required TResult Function()  online,required TResult Function( String text)  problem,}) {final _that = this;
 switch (_that) {
 case Msg_Status():
 return status(_that.children);case Msg_Request():
 return request(_that.id,_that.user,_that.minutes,_that.reason);case Msg_History():
 return history(_that.children);case Msg_Rules():
 return rules(_that.children);case Msg_Notice():
-return notice(_that.text);case Msg_Online():
+return notice(_that.text);case Msg_Hello():
+return hello(_that.proto,_that.caps);case Msg_Online():
 return online();case Msg_Problem():
 return problem(_that.text);}
 }
@@ -185,14 +190,15 @@ return problem(_that.text);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( List<Kid> children)?  status,TResult? Function( String id,  String user,  int minutes,  String reason)?  request,TResult? Function( List<ChildHistory> children)?  history,TResult? Function( List<Rules> children)?  rules,TResult? Function( String text)?  notice,TResult? Function()?  online,TResult? Function( String text)?  problem,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( List<Kid> children)?  status,TResult? Function( String id,  String user,  int minutes,  String reason)?  request,TResult? Function( List<ChildHistory> children)?  history,TResult? Function( List<Rules> children)?  rules,TResult? Function( String text)?  notice,TResult? Function( int proto,  List<String> caps)?  hello,TResult? Function()?  online,TResult? Function( String text)?  problem,}) {final _that = this;
 switch (_that) {
 case Msg_Status() when status != null:
 return status(_that.children);case Msg_Request() when request != null:
 return request(_that.id,_that.user,_that.minutes,_that.reason);case Msg_History() when history != null:
 return history(_that.children);case Msg_Rules() when rules != null:
 return rules(_that.children);case Msg_Notice() when notice != null:
-return notice(_that.text);case Msg_Online() when online != null:
+return notice(_that.text);case Msg_Hello() when hello != null:
+return hello(_that.proto,_that.caps);case Msg_Online() when online != null:
 return online();case Msg_Problem() when problem != null:
 return problem(_that.text);case _:
   return null;
@@ -560,6 +566,82 @@ class _$Msg_NoticeCopyWithImpl<$Res>
   return _then(Msg_Notice(
 text: null == text ? _self.text : text // ignore: cast_nullable_to_non_nullable
 as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class Msg_Hello extends Msg {
+  const Msg_Hello({required this.proto, required  List<String> caps}): _caps = caps,super._();
+  
+
+ final  int proto;
+ final  List<String> _caps;
+ List<String> get caps {
+  if (_caps is EqualUnmodifiableListView) return _caps;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_caps);
+}
+
+
+/// Create a copy of Msg
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$Msg_HelloCopyWith<Msg_Hello> get copyWith => _$Msg_HelloCopyWithImpl<Msg_Hello>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is Msg_Hello&&(identical(other.proto, proto) || other.proto == proto)&&const DeepCollectionEquality().equals(other.caps, _caps));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,proto,const DeepCollectionEquality().hash(_caps));
+}
+
+@override
+String toString() {
+    return 'Msg.hello(proto: $proto, caps: $caps)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $Msg_HelloCopyWith<$Res> implements $MsgCopyWith<$Res> {
+  factory $Msg_HelloCopyWith(Msg_Hello value, $Res Function(Msg_Hello) _then) = _$Msg_HelloCopyWithImpl;
+@useResult
+$Res call({
+ int proto, List<String> caps
+});
+
+
+
+
+}
+/// @nodoc
+class _$Msg_HelloCopyWithImpl<$Res>
+    implements $Msg_HelloCopyWith<$Res> {
+  _$Msg_HelloCopyWithImpl(this._self, this._then);
+
+  final Msg_Hello _self;
+  final $Res Function(Msg_Hello) _then;
+
+/// Create a copy of Msg
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? proto = null,Object? caps = null,}) {
+  return _then(Msg_Hello(
+proto: null == proto ? _self.proto : proto // ignore: cast_nullable_to_non_nullable
+as int,caps: null == caps ? _self._caps : caps // ignore: cast_nullable_to_non_nullable
+as List<String>,
   ));
 }
 

@@ -24,6 +24,11 @@ use x25519_dalek::{PublicKey, StaticSecret};
 
 pub type Key = [u8; 32];
 
+/// Message protocol version, sent in `Body::Hello`. 1 = before Hello existed (a peer that
+/// never sends Hello is version 1 and understands none of the variants added since).
+/// 2 = Hello, Module.
+pub const PROTO: u16 = 2;
+
 fn random<const N: usize>() -> [u8; N] {
     let mut b = [0u8; N];
     getrandom::fill(&mut b).expect("OS random number generator");
@@ -153,6 +158,16 @@ pub enum Body {
     /// Phone -> PC: where to send wake-ups while the app is closed (a UnifiedPush
     /// endpoint URL), or None to stop. The PC posts the same sealed envelopes there.
     SetPush { endpoint: Option<String> },
+    /// Both ways. The phone sends it when it (re)connects; the PC answers with its own.
+    /// `caps` names the modules this side has, e.g. "learning.v1". Send a peer only what
+    /// its Hello says it understands: older peers drop unknown variants without a word.
+    Hello { proto: u16, caps: Vec<String> },
+    /// Both ways: a module's own message. hearth-core never looks inside `payload`; the
+    /// module's crate defines it. Only sent to a peer whose `caps` list `id`.
+    Module { id: String, v: u16, payload: serde_json::Value },
+    /// A variant this build doesn't know (sent by a newer peer). Ignore it.
+    #[serde(other)]
+    Unknown,
 }
 
 /// What travels over the relay. Only `from` and `to` are readable (public keys).
@@ -425,6 +440,28 @@ mod tests {
         };
         let wire = Channel::new(&phone, &mut phone_peer).unwrap().seal(Body::SetRules { rules: rules.clone() }, 1).unwrap();
         assert_eq!(Channel::new(&pc, &mut pc_peer).unwrap().open::<Body>(&wire).unwrap(), Body::SetRules { rules });
+    }
+
+    #[test]
+    fn newer_variants_open_as_unknown() {
+        let (pc, phone, mut pc_peer, mut phone_peer) = paired();
+        // A newer PC's message type, sealed by hand: it must open (and use up its sequence
+        // number) as Unknown, not fail and look like tampering.
+        #[derive(Serialize)]
+        #[serde(tag = "type", rename_all = "snake_case")]
+        enum Future {
+            LockNow { user: String },
+        }
+        let wire = Channel::new(&pc, &mut pc_peer).unwrap().seal(Future::LockNow { user: "alice".into() }, 1).unwrap();
+        assert_eq!(Channel::new(&phone, &mut phone_peer).unwrap().open::<Body>(&wire).unwrap(), Body::Unknown);
+
+        for b in [
+            Body::Hello { proto: PROTO, caps: vec!["learning.v1".into()] },
+            Body::Module { id: "learning".into(), v: 1, payload: serde_json::json!({"task": "spelling", "done": true}) },
+        ] {
+            let wire = Channel::new(&phone, &mut phone_peer).unwrap().seal(b.clone(), 2).unwrap();
+            assert_eq!(Channel::new(&pc, &mut pc_peer).unwrap().open::<Body>(&wire).unwrap(), b);
+        }
     }
 
     #[test]

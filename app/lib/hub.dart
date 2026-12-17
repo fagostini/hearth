@@ -72,6 +72,11 @@ class Hub extends ChangeNotifier {
   final Map<String, rust.Rules> rules = {}; // by Linux username
   final Map<String, rust.ChildHistory> history = {};
 
+  /// The PC's protocol version and modules, from its Hello. 1 until it answers (an older
+  /// PC never does). Features newer than protocol 1 check this before sending.
+  int pcProto = 1;
+  List<String> pcCaps = const [];
+
   /// A message from the PC for the parent (e.g. a refused rule change). Shown once.
   String? notice;
   final List<TimeRequest> requests = [];
@@ -100,7 +105,7 @@ class Hub extends ChangeNotifier {
           },
         );
     // Ask for everything right away (the PC only sends on changes otherwise).
-    for (final ask in [rust.requestStatus, rust.requestRules, rust.requestHistory]) {
+    for (final ask in [rust.hello, rust.requestStatus, rust.requestRules, rust.requestHistory]) {
       ask(statePath: statePath, stateKey: stateKey).catchError((Object e) {
         problem = '$e';
         notifyListeners();
@@ -205,6 +210,9 @@ class Hub extends ChangeNotifier {
         }
       case rust.Msg_Notice(:final text):
         notice = text;
+      case rust.Msg_Hello(:final proto, :final caps):
+        pcProto = proto;
+        pcCaps = caps;
       case rust.Msg_Online():
         problem = null;
       case rust.Msg_Problem(:final text):
