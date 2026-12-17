@@ -25,7 +25,19 @@ class Push {
   static bool available = false;
 
   static Future<void> start(Hub hub) async {
-    if (!Platform.isAndroid || _ready) return;
+    if (_ready) return;
+    if (Platform.isLinux) {
+      // Desktop: no wake-ups while closed, but desktop notifications while Hearth runs in
+      // the background (window unfocused or minimised).
+      _ready = true;
+      await _notes.initialize(
+        settings: const InitializationSettings(linux: LinuxInitializationSettings(defaultActionName: 'Open')),
+        onDidReceiveNotificationResponse: (r) => _open(hub, r.payload),
+      );
+      hub.addListener(() => _announce(hub));
+      return;
+    }
+    if (!Platform.isAndroid) return;
     _ready = true;
     await schedule();
     await _notes.initialize(
@@ -157,7 +169,7 @@ class Push {
 
   /// Take an answered request's notification away.
   static Future<void> dismiss(String id) async {
-    if (Platform.isAndroid && _ready) await _notes.cancel(id: id.hashCode);
+    if (_ready) await _notes.cancel(id: id.hashCode);
   }
 
   /// Requests already announced, so each shows once whichever path brought it.

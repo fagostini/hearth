@@ -64,6 +64,8 @@ class Hub extends ChangeNotifier {
     }
 
     maybeStart(WidgetsBinding.instance.lifecycleState);
+    // Desktop has no hidden push engines (see above), and its window may start unfocused.
+    if (!Platform.isAndroid && !Platform.isIOS && hub.paired) hub.start();
     hub._lifecycle = AppLifecycleListener(onStateChange: maybeStart);
     return hub;
   }

@@ -28,7 +28,7 @@
 - **Per-app limits:** minutes per day for single apps (native, Flatpak and Snap), or block an app entirely.
 - **Web filtering:** SafeSearch and blocked sites per child, through a built-in DNS resolver that applies only to that child's account.
 - **Asking for more time:** the child asks from the PC; the parent gets a notification on their phone and answers with one tap.
-- **Parent app (Android):** today's usage, a 7-day history, rules and requests, live from the PC.
+- **Parent app (Android, and Linux desktop):** today's usage, a 7-day history, rules and requests, live from the PC. On a Linux desktop it pairs by typing the code that `hearthd setup` shows, and notifies while it's running (no wake-ups while closed).
 
 > [!NOTE]
 > Early release (0.1). Tested on Ubuntu 24.04 with KDE Plasma and GNOME, and with an Android phone.
@@ -75,6 +75,7 @@ cargo build --release -p hearthd -p hearth-agent
 cargo deb -p hearthd --no-build             # .deb  (cargo install cargo-deb)
 cargo generate-rpm -p crates/hearthd        # .rpm  (cargo install cargo-generate-rpm)
 cd app && flutter build apk                 # parent app
+cd app && flutter build linux --release     # parent app for a Linux desktop (needs GTK 3 and libsecret dev files)
 ```
 
 `data/` has the systemd units, D-Bus policy, autostart entry and an example `hearthd.toml`.

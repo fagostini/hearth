@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Hearth
+GenericName=Parental controls
+Comment=See and manage your children's screen time on the family PC
+Exec=hearth
+Icon=org.hearth.hearth
+Terminal=false
+Categories=Utility;
