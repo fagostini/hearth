@@ -1,0 +1,115 @@
+//! What arrives from outside the tick: the local D-Bus API (child's agent, `hearthd` CLI)
+//! and messages from the parents' phones through the relay.
+use crate::{
+    Daemon, api,
+    child::{apply_web, history_body, status_body},
+};
+use std::time::{Duration, Instant};
+use tracing::{error, info, warn};
+
+/// Between time requests, so a script can't flood the parent's phone (and the relay's rate limit).
+const ASK_COOLDOWN: Duration = Duration::from_secs(5 * 60);
+
+impl Daemon {
+    pub fn on_api(&mut self, ev: api::Event) {
+        let (children, relay) = (&mut self.children, &mut self.relay);
+        match ev {
+            api::Event::Pair(reply) => {
+                let _ = reply.send(relay.as_mut().map(|r| r.start_pairing()).ok_or_else(|| "no relay configured (set relay = \"https://…\" in hearthd.toml)".to_string()));
+            }
+            api::Event::Phones(reply) => {
+                let _ = reply.send(relay.as_ref().map(|r| r.phones()).unwrap_or_default());
+            }
+            api::Event::Unpair { key, reply } => {
+                let _ = reply.send(relay.as_mut().ok_or_else(|| "no relay configured".to_string()).and_then(|r| r.unpair(&key)));
+            }
+            api::Event::Ask { uid, minutes, reason, reply } => {
+                let msg = match (children.iter_mut().find(|c| c.uid == uid), relay.as_mut()) {
+                    (None, _) => "No time limits apply to you.".to_string(),
+                    (_, None) => "Your parent hasn't set up their phone yet.".into(),
+                    (Some(_), Some(r)) if r.paired() == 0 => "Your parent hasn't set up their phone yet.".into(),
+                    (Some(c), _) if c.pending.is_some() => "You already asked. Waiting for an answer.".into(),
+                    (Some(c), _) if c.asked_at.is_some_and(|t| t.elapsed() < ASK_COOLDOWN) => {
+                        "You asked a few minutes ago. Try again a bit later.".into()
+                    }
+                    (Some(c), Some(r)) => {
+                        let id = format!("{}-{}", c.uid, chrono::Utc::now().timestamp());
+                        info!(user = c.user, minutes, "asking parent for more time");
+                        c.pending = Some((id.clone(), minutes, reason.clone()));
+                        c.asked_at = Some(Instant::now());
+                        r.broadcast(hearth_core::Body::ExtensionRequest { id, user: c.user.clone(), minutes, reason });
+                        "Asked. You'll get a notification when your parent answers.".into()
+                    }
+                };
+                let _ = reply.send(msg);
+            }
+        }
+    }
+
+    pub async fn on_phone(&mut self, text: &str) {
+        let Some(r) = self.relay.as_mut() else { return };
+        let Some((from, body)) = r.receive(text) else { return };
+        let (children, store) = (&mut self.children, &self.store);
+        match body {
+            hearth_core::Body::GetRules => {
+                r.send(&from, hearth_core::Body::Rules { children: children.iter().map(|c| c.rules.clone()).collect() });
+            }
+            hearth_core::Body::GetHistory => match history_body(children, store) {
+                Ok(h) => r.send(&from, h),
+                Err(e) => warn!(%e, "history query failed"),
+            },
+            hearth_core::Body::SetRules { rules } => {
+                let res = match children.iter_mut().find(|c| c.user == rules.user) {
+                    None => Err(anyhow::anyhow!("no child called {}", rules.user)),
+                    Some(c) => c.set_rules(rules.clone()).and_then(|()| store.save_rules(&rules)),
+                };
+                match res {
+                    Ok(()) => {
+                        info!(user = rules.user, "rules changed from the phone");
+                        apply_web(children, &self.web_path).await;
+                    }
+                    Err(e) => {
+                        warn!(user = rules.user, %e, "rules from the phone refused");
+                        r.send(&from, hearth_core::Body::Notice { text: format!("Rules not changed: {e}") });
+                    }
+                }
+                // Always answer with what is in force now, so the app shows the truth.
+                r.broadcast(hearth_core::Body::Rules { children: children.iter().map(|c| c.rules.clone()).collect() });
+            }
+            hearth_core::Body::GetStatus => {
+                r.send(&from, status_body(children, &self.status));
+                for c in children.iter() {
+                    if let Some((id, minutes, reason)) = &c.pending {
+                        r.send(&from, hearth_core::Body::ExtensionRequest { id: id.clone(), user: c.user.clone(), minutes: *minutes, reason: reason.clone() });
+                    }
+                }
+            }
+            hearth_core::Body::ExtensionReply { id, approve, minutes } => {
+                if let Some(c) = children.iter_mut().find(|c| c.pending.as_ref().is_some_and(|p| p.0 == id)) {
+                    c.pending = None;
+                    let text = if approve {
+                        let m = minutes.min(240);
+                        c.bonus += Duration::from_secs(m as u64 * 60);
+                        if let Err(e) = store.save_bonus(&self.day, c.uid, c.bonus.as_secs()) {
+                            error!(user = c.user, "{e:#}: extra time applied but not saved");
+                        }
+                        info!(user = c.user, minutes = m, "parent approved more time");
+                        format!("Your parent gave you {m} more minutes.")
+                    } else {
+                        info!(user = c.user, "parent declined more time");
+                        "Your parent said no this time.".to_string()
+                    };
+                    c.answer = (c.answer.0 + 1, text);
+                } else {
+                    // Answered after midnight, after a restart, or on another phone.
+                    r.send(&from, hearth_core::Body::Notice { text: "That request had already expired, so nothing changed.".into() });
+                }
+            }
+            hearth_core::Body::Module { id, .. } => {
+                // ponytail: no modules yet; org.hearth.Modules1 routes these once one ships.
+                warn!(module = id, "message for a module this PC doesn't have");
+            }
+            _ => {}
+        }
+    }
+}
