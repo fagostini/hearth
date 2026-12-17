@@ -47,6 +47,8 @@ pub struct AppRule {
 pub struct WebRule {
     pub safesearch: bool,
     pub block: Vec<String>,
+    /// Ready-made lists: "adult", "gambling", "social", "malware" (protocol 6).
+    pub categories: Vec<String>,
 }
 
 pub struct DayUse {
@@ -76,7 +78,7 @@ impl From<hearth_core::Rules> for Rules {
             school_window: r.school_window,
             weekend_window: r.weekend_window,
             apps: r.apps.into_iter().map(|a| AppRule { app: a.app, minutes: a.minutes }).collect(),
-            web: r.web.map(|w| WebRule { safesearch: w.safesearch, block: w.block }),
+            web: r.web.map(|w| WebRule { safesearch: w.safesearch, block: w.block, categories: w.categories.unwrap_or_default() }),
             allowed: r.allowed.unwrap_or_default(),
         }
     }
@@ -91,7 +93,7 @@ impl From<Rules> for hearth_core::Rules {
             school_window: r.school_window,
             weekend_window: r.weekend_window,
             apps: r.apps.into_iter().map(|a| hearth_core::AppRule { app: a.app, minutes: a.minutes }).collect(),
-            web: r.web.map(|w| hearth_core::WebRule { safesearch: w.safesearch, block: w.block }),
+            web: r.web.map(|w| hearth_core::WebRule { safesearch: w.safesearch, block: w.block, categories: Some(w.categories) }),
             allowed: Some(r.allowed),
         }
     }

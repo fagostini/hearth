@@ -109,7 +109,7 @@ impl ChildRule {
             school_window: win(d[0].window),
             weekend_window: win(d[5].window),
             apps,
-            web: self.web.as_ref().map(|w| hearth_core::WebRule { safesearch: w.safesearch, block: w.block.clone() }),
+            web: self.web.as_ref().map(|w| hearth_core::WebRule { safesearch: w.safesearch, block: w.block.clone(), categories: None }),
             allowed: None, // set from the phone
         })
     }
@@ -132,6 +132,9 @@ pub fn days_from(r: &hearth_core::Rules) -> anyhow::Result<[Day; 7]> {
         for d in &w.block {
             let ok = !d.is_empty() && d.len() <= 253 && d.contains('.') && d.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-');
             ensure!(ok, "not a website address: {d:?}");
+        }
+        for c in w.categories.as_deref().unwrap_or_default() {
+            ensure!(hearth_core::CATEGORIES.contains(&c.as_str()), "no list called {c:?}");
         }
     }
     let s = Day { minutes: r.school_minutes as u64, window: school };
@@ -209,7 +212,12 @@ mod tests {
         assert!(bad(|r| r.school_minutes = 5000));
         assert!(bad(|r| r.school_window = Some("21:00-07:00".into())));
         assert!(bad(|r| r.apps = vec![hearth_core::AppRule { app: "../etc".into(), minutes: 0 }]));
-        assert!(bad(|r| r.web = Some(hearth_core::WebRule { safesearch: true, block: vec!["bad domain".into()] })));
-        assert!(bad(|r| r.web = Some(hearth_core::WebRule { safesearch: true, block: vec!["*.com".into()] })));
+        fn web(block: &str, cat: &str) -> Option<hearth_core::WebRule> {
+            Some(hearth_core::WebRule { safesearch: true, block: vec![block.into()], categories: Some(vec![cat.into()]) })
+        }
+        assert!(bad(|r| r.web = web("bad domain", "adult")));
+        assert!(bad(|r| r.web = web("*.com", "adult")));
+        assert!(bad(|r| r.web = web("tiktok.com", "../etc/passwd")));
+        assert!(!bad(|r| r.web = web("tiktok.com", "gambling")));
     }
 }

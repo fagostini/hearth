@@ -775,8 +775,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   WebRule dco_decode_web_rule(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 2) throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
-    return WebRule(safesearch: dco_decode_bool(arr[0]), block: dco_decode_list_String(arr[1]));
+    if (arr.length != 3) throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return WebRule(
+      safesearch: dco_decode_bool(arr[0]),
+      block: dco_decode_list_String(arr[1]),
+      categories: dco_decode_list_String(arr[2]),
+    );
   }
 
   @protected
@@ -1131,7 +1135,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_safesearch = sse_decode_bool(deserializer);
     var var_block = sse_decode_list_String(deserializer);
-    return WebRule(safesearch: var_safesearch, block: var_block);
+    var var_categories = sse_decode_list_String(deserializer);
+    return WebRule(safesearch: var_safesearch, block: var_block, categories: var_categories);
   }
 
   @protected
@@ -1439,6 +1444,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_bool(self.safesearch, serializer);
     sse_encode_list_String(self.block, serializer);
+    sse_encode_list_String(self.categories, serializer);
   }
 
   @protected

@@ -68,7 +68,14 @@ pub async fn apply_web(children: &[Child], path: &std::path::Path) {
                 error!(user = c.user, "too many children for resolver ports: web filtering is OFF for this child");
                 return None;
             };
-            Some(dns::WebPolicy { user: c.user.clone(), uid: c.uid, port, safesearch: w.safesearch, block: w.block.clone() })
+            Some(dns::WebPolicy {
+                user: c.user.clone(),
+                uid: c.uid,
+                port,
+                safesearch: w.safesearch,
+                block: w.block.clone(),
+                categories: w.categories.clone().unwrap_or_default(),
+            })
         })
         .collect();
     if let Err(e) = dns::write_policies(path, &web) {

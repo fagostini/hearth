@@ -73,7 +73,7 @@ void main() {
         schoolWindow: before.schoolWindow,
         weekendWindow: before.weekendWindow,
         apps: before.apps,
-        web: rust.WebRule(safesearch: true, block: ['example.org']),
+        web: rust.WebRule(safesearch: true, block: ['example.org'], categories: const []),
         allowed: before.allowed,
       );
       hub.rules.remove(user); // so we wait for the PC's answer, not our own copy

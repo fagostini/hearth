@@ -13,13 +13,13 @@ void main() {
     expect(webSummary([_r('mia', null)]), isNull, reason: 'no child filtered: no card');
     expect(
       webSummary([
-        _r('mia', const rust.WebRule(safesearch: true, block: ['tiktok.com', 'roblox.com'])),
-        _r('leo', const rust.WebRule(safesearch: true, block: ['tiktok.com'])),
+        _r('mia', const rust.WebRule(safesearch: true, block: ['tiktok.com', 'roblox.com'], categories: [])),
+        _r('leo', const rust.WebRule(safesearch: true, block: ['tiktok.com'], categories: [])),
       ]),
       'Web filtering on · SafeSearch · 2 blocked sites',
     );
     expect(
-      webSummary([_r('mia', const rust.WebRule(safesearch: false, block: [])), _r('leo', null)]),
+      webSummary([_r('mia', const rust.WebRule(safesearch: false, block: [], categories: [])), _r('leo', null)]),
       'Web filtering on for 1 of 2 children · no blocked sites',
     );
     Child kid(List<String> blocked, int n) => Child(
@@ -36,7 +36,7 @@ void main() {
       blockedN: n,
     );
     final rules = [
-      _r('mia', const rust.WebRule(safesearch: true, block: ['tiktok.com', 'roblox.com'])),
+      _r('mia', const rust.WebRule(safesearch: true, block: ['tiktok.com', 'roblox.com'], categories: [])),
     ];
     expect(
       webSummary(rules, [

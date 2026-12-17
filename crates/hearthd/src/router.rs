@@ -78,8 +78,12 @@ impl Daemon {
                 let res = match children.iter_mut().find(|c| c.user == rules.user) {
                     None => Err(anyhow::anyhow!("no child called {}", rules.user)),
                     Some(c) => {
+                        // An older app leaves out what it doesn't know: keep the PC's.
                         if rules.allowed.is_none() {
-                            rules.allowed = c.rules.allowed.clone(); // an older app: keep the list
+                            rules.allowed = c.rules.allowed.clone();
+                        }
+                        if let Some(w) = rules.web.as_mut().filter(|w| w.categories.is_none()) {
+                            w.categories = c.rules.web.as_ref().and_then(|old| old.categories.clone());
                         }
                         c.set_rules(rules.clone()).and_then(|()| store.save_rules(&rules))
                     }

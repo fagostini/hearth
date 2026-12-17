@@ -308,13 +308,20 @@ class WebRule {
   final bool safesearch;
   final List<String> block;
 
-  const WebRule({required this.safesearch, required this.block});
+  /// Ready-made lists: "adult", "gambling", "social", "malware" (protocol 6).
+  final List<String> categories;
+
+  const WebRule({required this.safesearch, required this.block, required this.categories});
 
   @override
-  int get hashCode => safesearch.hashCode ^ block.hashCode;
+  int get hashCode => safesearch.hashCode ^ block.hashCode ^ categories.hashCode;
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
-      other is WebRule && runtimeType == other.runtimeType && safesearch == other.safesearch && block == other.block;
+      other is WebRule &&
+          runtimeType == other.runtimeType &&
+          safesearch == other.safesearch &&
+          block == other.block &&
+          categories == other.categories;
 }

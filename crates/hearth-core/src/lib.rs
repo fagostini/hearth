@@ -8,8 +8,11 @@ use serde::{Deserialize, Serialize};
 
 /// Message protocol version, sent in `Body::Hello`. 1 = before Hello existed (a peer that
 /// never sends Hello is version 1 and understands none of the variants added since).
-/// 2 = Hello, Module. 3 = Lock, Grant. 4 = Rules.allowed. 5 = Alert.
-pub const PROTO: u16 = 5;
+/// 2 = Hello, Module. 3 = Lock, Grant. 4 = Rules.allowed. 5 = Alert. 6 = WebRule.categories.
+pub const PROTO: u16 = 6;
+
+/// Ready-made blocklists a WebRule can turn on, by name.
+pub const CATEGORIES: &[&str] = &["adult", "gambling", "social", "malware"];
 
 // ---------- messages ----------
 
@@ -65,6 +68,10 @@ pub struct AppRule {
 pub struct WebRule {
     pub safesearch: bool,
     pub block: Vec<String>,
+    /// Ready-made lists on top of `block` (names from CATEGORIES). None from older phones,
+    /// which don't know the field: the PC then keeps what it has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub categories: Option<Vec<String>>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
@@ -162,7 +169,7 @@ mod tests {
             school_window: Some("07:00-20:30".into()),
             weekend_window: None,
             apps: vec![AppRule { app: "org.kde.konsole".into(), minutes: 0 }],
-            web: Some(WebRule { safesearch: true, block: vec!["tiktok.com".into()] }),
+            web: Some(WebRule { safesearch: true, block: vec!["tiktok.com".into()], categories: Some(vec!["adult".into()]) }),
             allowed: Some(vec!["org.kde.gcompris".into()]),
         };
         let wire = Channel::new(&phone, &mut phone_peer).unwrap().seal(Body::SetRules { rules: rules.clone() }, 1).unwrap();

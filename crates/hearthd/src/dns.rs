@@ -7,11 +7,11 @@ use hickory_proto::{
     rr::{rdata::CNAME, Name, RData, Record},
 };
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     net::SocketAddr,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
-    time::Duration,
+    sync::{Arc, Mutex, RwLock},
+    time::{Duration, Instant},
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -63,6 +63,96 @@ pub struct Policy {
     pub user: String,
     pub block: Vec<String>,
     pub safesearch: bool,
+    /// Ready-made lists on top of `block` (hearth_core::CATEGORIES).
+    pub categories: Vec<String>,
+}
+
+/// Where each category's list comes from: StevenBlack/hosts (MIT), hosts-file format,
+/// refreshed daily. "malware" is the project's main list (malware, scams and ads).
+const LIST_URLS: &[(&str, &str)] = &[
+    ("adult", "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/porn-only/hosts"),
+    ("gambling", "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/gambling-only/hosts"),
+    ("social", "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/social-only/hosts"),
+    ("malware", "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts"),
+];
+const LIST_REFRESH: Duration = Duration::from_secs(24 * 3600);
+const LIST_RETRY: Duration = Duration::from_secs(10 * 60);
+
+/// Category -> its hosts. One per process, like UPSTREAM.
+static LISTS: RwLock<BTreeMap<String, Arc<HashSet<String>>>> = RwLock::new(BTreeMap::new());
+
+/// Hosts from a hosts file: "0.0.0.0 example.com" lines only (comments and the file's own
+/// localhost lines skipped). The file comes from the internet: anything odd is dropped.
+fn parse_hosts(text: &str) -> HashSet<String> {
+    text.lines()
+        .filter_map(|l| {
+            let mut it = l.split('#').next()?.split_whitespace();
+            let (ip, host) = (it.next()?, it.next()?.to_ascii_lowercase());
+            let ok = ip == "0.0.0.0"
+                && host.contains('.')
+                && host.len() <= 253
+                && host.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+                && host.parse::<std::net::IpAddr>().is_err();
+            ok.then_some(host)
+        })
+        .collect()
+}
+
+/// The entry of `list` that `name` equals or sits under.
+fn listed<'a>(list: &'a HashSet<String>, name: &str) -> Option<&'a String> {
+    let mut n = name;
+    while n.contains('.') {
+        if let Some(hit) = list.get(n) {
+            return Some(hit);
+        }
+        n = n.split_once('.')?.1;
+    }
+    None
+}
+
+fn list_cache(cat: &str) -> Option<PathBuf> {
+    std::env::var_os("STATE_DIRECTORY").map(|d| PathBuf::from(d).join(format!("{cat}.hosts")))
+}
+
+/// Download one category's list (blocking: run off the async threads). Until the first
+/// download works, the cached copy from an earlier run is used. True on success.
+fn refresh_list(cat: &str, url: &str) -> bool {
+    let cache = list_cache(cat);
+    if !LISTS.read().unwrap().contains_key(cat)
+        && let Some(text) = cache.as_ref().and_then(|p| std::fs::read_to_string(p).ok())
+    {
+        let set = parse_hosts(&text);
+        info!(cat, hosts = set.len(), "list loaded from cache");
+        LISTS.write().unwrap().insert(cat.into(), Arc::new(set));
+    }
+    let got = ureq::get(url)
+        .config()
+        .timeout_global(Some(Duration::from_secs(120)))
+        .build()
+        .call()
+        .and_then(|r| r.into_body().read_to_string()); // ureq's default cap: 10 MB
+    let text = match got {
+        Ok(t) => t,
+        Err(e) => {
+            warn!(cat, %e, "list download failed, keeping the old one");
+            return false;
+        }
+    };
+    let set = parse_hosts(&text);
+    // A broken or truncated download must not empty a list that worked.
+    if set.len() < 100 {
+        warn!(cat, hosts = set.len(), "downloaded list looks broken, keeping the old one");
+        return false;
+    }
+    info!(cat, hosts = set.len(), "list updated");
+    LISTS.write().unwrap().insert(cat.into(), Arc::new(set));
+    if let Some(p) = cache {
+        let tmp = p.with_extension("tmp");
+        if let Err(e) = std::fs::write(&tmp, &text).and_then(|()| std::fs::rename(&tmp, &p)) {
+            warn!(cat, %e, "list not cached");
+        }
+    }
+    true
 }
 
 /// One child's web rules as hearthd hands them over (/run/hearth/web.json, 0644: the
@@ -74,6 +164,8 @@ pub struct WebPolicy {
     pub port: u16,
     pub safesearch: bool,
     pub block: Vec<String>,
+    #[serde(default)]
+    pub categories: Vec<String>,
 }
 
 pub fn write_policies(path: &std::path::Path, p: &[WebPolicy]) -> anyhow::Result<()> {
@@ -164,6 +256,13 @@ impl Policy {
         if let Some(d) = self.block.iter().find(|d| under(&name, d)) {
             return Verdict::Block(Some(d.clone()));
         }
+        let lists = LISTS.read().unwrap();
+        for c in &self.categories {
+            if let Some(hit) = lists.get(c).and_then(|l| listed(l, &name)) {
+                return Verdict::Block(Some(hit.clone()));
+            }
+        }
+        drop(lists);
         if under(&name, DOH_CANARY) || doh() {
             return Verdict::Block(None);
         }
@@ -327,7 +426,22 @@ pub async fn run(path: PathBuf) -> anyhow::Result<()> {
     let mut live: HashMap<(u32, u16), Shared> = HashMap::new();
     let mut last = None;
     let mut written = Vec::new();
+    // Categories some child uses, and when each is due for download.
+    let mut wanted = BTreeSet::new();
+    let next: Arc<Mutex<HashMap<&'static str, Instant>>> = Default::default();
     loop {
+        for &(cat, url) in LIST_URLS {
+            let due = next.lock().unwrap().get(cat).is_none_or(|t| Instant::now() >= *t);
+            if wanted.contains(cat) && due {
+                next.lock().unwrap().insert(cat, Instant::now() + LIST_RETRY); // also: in flight
+                let next = next.clone();
+                tokio::task::spawn_blocking(move || {
+                    if refresh_list(cat, url) {
+                        next.lock().unwrap().insert(cat, Instant::now() + LIST_REFRESH);
+                    }
+                });
+            }
+        }
         // Hand today's counts to hearthd when they changed.
         let now = serde_json::to_vec(&*BLOCKED.lock().unwrap()).unwrap_or_default();
         if now != written {
@@ -341,12 +455,14 @@ pub async fn run(path: PathBuf) -> anyhow::Result<()> {
         match std::fs::read(&path) {
             Ok(bytes) if last.as_ref() != Some(&bytes) => match serde_json::from_slice::<Vec<WebPolicy>>(&bytes) {
                 Ok(list) => {
+                    wanted = list.iter().flat_map(|w| w.categories.iter().cloned()).collect();
                     let mut all_up = true;
                     for w in list {
                         let p = Policy {
                             user: w.user.clone(),
                             block: w.block.iter().map(|d| d.trim_end_matches('.').to_ascii_lowercase()).collect(),
                             safesearch: w.safesearch,
+                            categories: w.categories.clone(),
                         };
                         match live.get(&(w.uid, w.port)) {
                             Some(shared) => *shared.write().unwrap() = p,
@@ -429,7 +545,7 @@ mod tests {
     use super::*;
 
     fn p() -> Policy {
-        Policy { user: "a".into(), block: vec!["tiktok.com".into()], safesearch: true }
+        Policy { user: "a".into(), block: vec!["tiktok.com".into()], safesearch: true, categories: vec![] }
     }
 
     #[test]
@@ -454,6 +570,22 @@ mod tests {
         assert_eq!(v("example.org"), "fwd");
         let off = Policy { safesearch: false, ..p() };
         assert!(matches!(off.verdict("www.google.com"), Verdict::Forward));
+    }
+
+    #[test]
+    fn category_lists() {
+        let text = "# Title: x\n127.0.0.1 localhost.localdomain\n0.0.0.0 0.0.0.0\n0.0.0.0 Bad.Example # comment\n0.0.0.0 1.2.3.4\n0.0.0.0 evil site.com\n0.0.0.0 x/../y.com\n0.0.0.0 casino.test\n";
+        let set = parse_hosts(text);
+        assert_eq!(set, HashSet::from(["bad.example".to_string(), "casino.test".to_string()]));
+        assert_eq!(listed(&set, "www.bad.example").map(String::as_str), Some("bad.example"));
+        assert_eq!(listed(&set, "notbad.example"), None);
+        assert_eq!(listed(&set, "example"), None);
+        LISTS.write().unwrap().insert("gambling".into(), Arc::new(set));
+        let on = Policy { categories: vec!["gambling".into()], ..p() };
+        assert!(matches!(on.verdict("live.casino.test"), Verdict::Block(Some(ref s)) if s == "casino.test"));
+        assert!(matches!(p().verdict("live.casino.test"), Verdict::Forward), "only for children with the category");
+        let missing = Policy { categories: vec!["adult".into()], ..p() };
+        assert!(matches!(missing.verdict("example.org"), Verdict::Forward), "a list not downloaded yet blocks nothing");
     }
 
     #[test]

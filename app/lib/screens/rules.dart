@@ -30,6 +30,14 @@ rust.Rules _copy(
   allowed: allowed ?? r.allowed,
 );
 
+/// Ready-made lists the PC's resolver downloads (hearth_core::CATEGORIES), in words.
+const _categories = [
+  ('adult', 'Adult sites'),
+  ('gambling', 'Gambling'),
+  ('social', 'Social media'),
+  ('malware', 'Malware, scams and ads'),
+];
+
 /// "Always allowed" in the app limit picker (minutes are 0 or more, -1 is "remove").
 const _allowed = -2;
 
@@ -44,7 +52,7 @@ final _demoRules = [
       rust.AppRule(app: 'minecraft', minutes: 60),
       rust.AppRule(app: 'org.vinegarhq.Sober', minutes: 0),
     ],
-    web: rust.WebRule(safesearch: true, block: ['tiktok.com', 'roblox.com']),
+    web: rust.WebRule(safesearch: true, block: ['tiktok.com', 'roblox.com'], categories: []),
     allowed: [],
   ),
   rust.Rules(
@@ -244,7 +252,8 @@ class _RulesScreenState extends State<RulesScreen> {
                 if (r.web != null) _lastWeb[r.user] = r.web!;
                 return _edit(h, _copy(r, web: () => null));
               }
-              final back = _lastWeb.remove(r.user) ?? rust.WebRule(safesearch: true, block: const []);
+              final back =
+                  _lastWeb.remove(r.user) ?? rust.WebRule(safesearch: true, block: const [], categories: const []);
               _edit(h, _copy(r, web: () => back));
             },
             activeTrackColor: const Color(0xFF1F9A8A),
@@ -260,13 +269,48 @@ class _RulesScreenState extends State<RulesScreen> {
                 h,
                 _copy(
                   r,
-                  web: () => rust.WebRule(safesearch: v, block: w.block),
+                  web: () => rust.WebRule(safesearch: v, block: w.block, categories: w.categories),
                 ),
               ),
               activeTrackColor: const Color(0xFF1F9A8A),
               title: Text('SafeSearch', style: body(15)),
               subtitle: Text('Google, YouTube, Bing, DuckDuckGo', style: body(12, color: C.muted)),
             ),
+            // An older PC ignores categories, so they aren't offered there.
+            if (h == null || h.pcProto >= 6) ...[
+              const Divider(height: 1, color: Color(0xFFEEEFF5)),
+              const SizedBox(height: 10),
+              Text('Block whole categories', style: body(15)),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final (c, label) in _categories)
+                    FilterChip(
+                      label: Text(label),
+                      labelStyle: body(13, weight: 500),
+                      selected: w.categories.contains(c),
+                      onSelected: (on) => _edit(
+                        h,
+                        _copy(
+                          r,
+                          web: () => rust.WebRule(
+                            safesearch: w.safesearch,
+                            block: w.block,
+                            categories: [
+                              for (final x in w.categories)
+                                if (x != c) x,
+                              if (on) c,
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 10),
+            ],
             const Divider(height: 1, color: Color(0xFFEEEFF5)),
             const SizedBox(height: 10),
             Text('Blocked sites', style: body(15)),
@@ -285,7 +329,11 @@ class _RulesScreenState extends State<RulesScreen> {
                         h,
                         _copy(
                           r,
-                          web: () => rust.WebRule(safesearch: w.safesearch, block: [...w.block]..remove(d)),
+                          web: () => rust.WebRule(
+                            safesearch: w.safesearch,
+                            block: [...w.block]..remove(d),
+                            categories: w.categories,
+                          ),
                         ),
                       );
                       _undo('$d unblocked', () => _edit(h, r));
@@ -413,7 +461,7 @@ class _RulesScreenState extends State<RulesScreen> {
       h,
       _copy(
         r,
-        web: () => rust.WebRule(safesearch: w.safesearch, block: [...w.block, d!]),
+        web: () => rust.WebRule(safesearch: w.safesearch, block: [...w.block, d!], categories: w.categories),
       ),
     );
   }

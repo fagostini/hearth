@@ -1027,9 +1027,11 @@ impl SseDecode for crate::api::WebRule {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_safesearch = <bool>::sse_decode(deserializer);
         let mut var_block = <Vec<String>>::sse_decode(deserializer);
+        let mut var_categories = <Vec<String>>::sse_decode(deserializer);
         return crate::api::WebRule {
             safesearch: var_safesearch,
             block: var_block,
+            categories: var_categories,
         };
     }
 }
@@ -1266,6 +1268,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::WebRule {
         [
             self.safesearch.into_into_dart().into_dart(),
             self.block.into_into_dart().into_dart(),
+            self.categories.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -1590,6 +1593,7 @@ impl SseEncode for crate::api::WebRule {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <bool>::sse_encode(self.safesearch, serializer);
         <Vec<String>>::sse_encode(self.block, serializer);
+        <Vec<String>>::sse_encode(self.categories, serializer);
     }
 }
 
