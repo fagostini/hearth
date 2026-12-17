@@ -8,7 +8,7 @@ import 'package:workmanager/workmanager.dart';
 
 import 'hub.dart';
 import 'main.dart' show backgroundCheck;
-import 'screens.dart' show RequestScreen, alertText;
+import 'screens.dart' show RequestScreen, alertText, auditText;
 
 /// Lets a notification tap open a screen from outside the widget tree.
 final navigator = GlobalKey<NavigatorState>();
@@ -180,6 +180,23 @@ class Push {
             channelDescription: 'A child seems to be getting around the rules',
             importance: Importance.high,
             priority: Priority.high,
+            icon: 'ic_stat_hearth',
+            color: Color(0xFFE8622C),
+          ),
+        ),
+      );
+    }
+    for (final e in hub.news) {
+      if (!_shown.add('audit:${e.at}:${e.kind}:${e.user}') || inFront) continue;
+      await _notes.show(
+        id: '${e.at}${e.kind}${e.user}'.hashCode,
+        title: 'Hearth',
+        body: auditText(e),
+        notificationDetails: const NotificationDetails(
+          android: AndroidNotificationDetails(
+            'activity',
+            'Other parent',
+            channelDescription: 'What another parent did on the family PC',
             icon: 'ic_stat_hearth',
             color: Color(0xFFE8622C),
           ),

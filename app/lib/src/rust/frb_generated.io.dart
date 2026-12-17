@@ -37,6 +37,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AppUse dco_decode_app_use(dynamic raw);
 
   @protected
+  AuditItem dco_decode_audit_item(dynamic raw);
+
+  @protected
   bool dco_decode_bool(dynamic raw);
 
   @protected
@@ -68,6 +71,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<AppUse> dco_decode_list_app_use(dynamic raw);
+
+  @protected
+  List<AuditItem> dco_decode_list_audit_item(dynamic raw);
 
   @protected
   List<ChildHistory> dco_decode_list_child_history(dynamic raw);
@@ -136,6 +142,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AppUse sse_decode_app_use(SseDeserializer deserializer);
 
   @protected
+  AuditItem sse_decode_audit_item(SseDeserializer deserializer);
+
+  @protected
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
@@ -167,6 +176,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<AppUse> sse_decode_list_app_use(SseDeserializer deserializer);
+
+  @protected
+  List<AuditItem> sse_decode_list_audit_item(SseDeserializer deserializer);
 
   @protected
   List<ChildHistory> sse_decode_list_child_history(SseDeserializer deserializer);
@@ -238,6 +250,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_app_use(AppUse self, SseSerializer serializer);
 
   @protected
+  void sse_encode_audit_item(AuditItem self, SseSerializer serializer);
+
+  @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
@@ -269,6 +284,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_app_use(List<AppUse> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_audit_item(List<AuditItem> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_child_history(List<ChildHistory> self, SseSerializer serializer);

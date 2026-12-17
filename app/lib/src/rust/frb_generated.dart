@@ -63,7 +63,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 1044137977;
+  int get rustContentHash => -525341644;
 
   static const kDefaultExternalLibraryLoaderConfig = ExternalLibraryLoaderConfig(
     stem: 'hearth_bridge',
@@ -112,6 +112,8 @@ abstract class RustLibApi extends BaseApi {
   });
 
   Future<List<Msg>> crateApiPoll({required String statePath, required List<int> stateKey});
+
+  Future<void> crateApiRequestAudit({required String statePath, required List<int> stateKey});
 
   Future<void> crateApiRequestHistory({required String statePath, required List<int> stateKey});
 
@@ -367,7 +369,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "poll", argNames: ["statePath", "stateKey"]);
 
   @override
-  Future<void> crateApiRequestHistory({required String statePath, required List<int> stateKey}) {
+  Future<void> crateApiRequestAudit({required String statePath, required List<int> stateKey}) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -375,6 +377,27 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_String(statePath, serializer);
           sse_encode_list_prim_u_8_loose(stateKey, serializer);
           pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 10, port: port_);
+        },
+        codec: SseCodec(decodeSuccessData: sse_decode_unit, decodeErrorData: sse_decode_AnyhowException),
+        constMeta: kCrateApiRequestAuditConstMeta,
+        argValues: [statePath, stateKey],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiRequestAuditConstMeta =>
+      const TaskConstMeta(debugName: "request_audit", argNames: ["statePath", "stateKey"]);
+
+  @override
+  Future<void> crateApiRequestHistory({required String statePath, required List<int> stateKey}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(statePath, serializer);
+          sse_encode_list_prim_u_8_loose(stateKey, serializer);
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 11, port: port_);
         },
         codec: SseCodec(decodeSuccessData: sse_decode_unit, decodeErrorData: sse_decode_AnyhowException),
         constMeta: kCrateApiRequestHistoryConstMeta,
@@ -395,7 +418,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(statePath, serializer);
           sse_encode_list_prim_u_8_loose(stateKey, serializer);
-          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 11, port: port_);
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 12, port: port_);
         },
         codec: SseCodec(decodeSuccessData: sse_decode_unit, decodeErrorData: sse_decode_AnyhowException),
         constMeta: kCrateApiRequestRulesConstMeta,
@@ -416,7 +439,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(statePath, serializer);
           sse_encode_list_prim_u_8_loose(stateKey, serializer);
-          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 12, port: port_);
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 13, port: port_);
         },
         codec: SseCodec(decodeSuccessData: sse_decode_unit, decodeErrorData: sse_decode_AnyhowException),
         constMeta: kCrateApiRequestStatusConstMeta,
@@ -446,7 +469,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_String(id, serializer);
           sse_encode_u_16(v, serializer);
           sse_encode_String(payload, serializer);
-          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 13, port: port_);
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 14, port: port_);
         },
         codec: SseCodec(decodeSuccessData: sse_decode_unit, decodeErrorData: sse_decode_AnyhowException),
         constMeta: kCrateApiSendModuleConstMeta,
@@ -468,7 +491,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_String(statePath, serializer);
           sse_encode_list_prim_u_8_loose(stateKey, serializer);
           sse_encode_opt_String(endpoint, serializer);
-          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 14, port: port_);
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 15, port: port_);
         },
         codec: SseCodec(decodeSuccessData: sse_decode_unit, decodeErrorData: sse_decode_AnyhowException),
         constMeta: kCrateApiSetPushConstMeta,
@@ -490,7 +513,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_String(statePath, serializer);
           sse_encode_list_prim_u_8_loose(stateKey, serializer);
           sse_encode_box_autoadd_rules(rules, serializer);
-          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 15, port: port_);
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 16, port: port_);
         },
         codec: SseCodec(decodeSuccessData: sse_decode_unit, decodeErrorData: sse_decode_AnyhowException),
         constMeta: kCrateApiSetRulesConstMeta,
@@ -535,6 +558,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     final arr = raw as List<dynamic>;
     if (arr.length != 2) throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
     return AppUse(app: dco_decode_String(arr[0]), seconds: dco_decode_i_64(arr[1]));
+  }
+
+  @protected
+  AuditItem dco_decode_audit_item(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 5) throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    return AuditItem(
+      at: dco_decode_i_64(arr[0]),
+      who: dco_decode_String(arr[1]),
+      kind: dco_decode_String(arr[2]),
+      user: dco_decode_String(arr[3]),
+      n: dco_decode_u_32(arr[4]),
+    );
   }
 
   @protected
@@ -629,6 +666,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<AuditItem> dco_decode_list_audit_item(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_audit_item).toList();
+  }
+
+  @protected
   List<ChildHistory> dco_decode_list_child_history(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_child_history).toList();
@@ -696,16 +739,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           app: dco_decode_String(raw[3]),
         );
       case 6:
-        return Msg_Hello(proto: dco_decode_u_16(raw[1]), caps: dco_decode_list_String(raw[2]));
+        return Msg_Audit(entries: dco_decode_list_audit_item(raw[1]), fresh: dco_decode_bool(raw[2]));
       case 7:
+        return Msg_Hello(proto: dco_decode_u_16(raw[1]), caps: dco_decode_list_String(raw[2]));
+      case 8:
         return Msg_Module(
           id: dco_decode_String(raw[1]),
           v: dco_decode_u_16(raw[2]),
           payload: dco_decode_String(raw[3]),
         );
-      case 8:
-        return Msg_Online();
       case 9:
+        return Msg_Online();
+      case 10:
         return Msg_Problem(text: dco_decode_String(raw[1]));
       default:
         throw Exception("unreachable");
@@ -823,6 +868,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  AuditItem sse_decode_audit_item(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_at = sse_decode_i_64(deserializer);
+    var var_who = sse_decode_String(deserializer);
+    var var_kind = sse_decode_String(deserializer);
+    var var_user = sse_decode_String(deserializer);
+    var var_n = sse_decode_u_32(deserializer);
+    return AuditItem(at: var_at, who: var_who, kind: var_kind, user: var_user, n: var_n);
+  }
+
+  @protected
   bool sse_decode_bool(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return deserializer.buffer.getUint8() != 0;
@@ -933,6 +989,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<AuditItem> sse_decode_list_audit_item(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <AuditItem>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_audit_item(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   List<ChildHistory> sse_decode_list_child_history(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -1036,17 +1104,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         var var_app = sse_decode_String(deserializer);
         return Msg_Alert(user: var_user, kind: var_kind, app: var_app);
       case 6:
+        var var_entries = sse_decode_list_audit_item(deserializer);
+        var var_fresh = sse_decode_bool(deserializer);
+        return Msg_Audit(entries: var_entries, fresh: var_fresh);
+      case 7:
         var var_proto = sse_decode_u_16(deserializer);
         var var_caps = sse_decode_list_String(deserializer);
         return Msg_Hello(proto: var_proto, caps: var_caps);
-      case 7:
+      case 8:
         var var_id = sse_decode_String(deserializer);
         var var_v = sse_decode_u_16(deserializer);
         var var_payload = sse_decode_String(deserializer);
         return Msg_Module(id: var_id, v: var_v, payload: var_payload);
-      case 8:
-        return Msg_Online();
       case 9:
+        return Msg_Online();
+      case 10:
         var var_text = sse_decode_String(deserializer);
         return Msg_Problem(text: var_text);
       default:
@@ -1196,6 +1268,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_audit_item(AuditItem self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_64(self.at, serializer);
+    sse_encode_String(self.who, serializer);
+    sse_encode_String(self.kind, serializer);
+    sse_encode_String(self.user, serializer);
+    sse_encode_u_32(self.n, serializer);
+  }
+
+  @protected
   void sse_encode_bool(bool self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     serializer.buffer.putUint8(self ? 1 : 0);
@@ -1280,6 +1362,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
       sse_encode_app_use(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_audit_item(List<AuditItem> self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_audit_item(item, serializer);
     }
   }
 
@@ -1369,19 +1460,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_String(user, serializer);
         sse_encode_String(kind, serializer);
         sse_encode_String(app, serializer);
-      case Msg_Hello(proto: final proto, caps: final caps):
+      case Msg_Audit(entries: final entries, fresh: final fresh):
         sse_encode_i_32(6, serializer);
+        sse_encode_list_audit_item(entries, serializer);
+        sse_encode_bool(fresh, serializer);
+      case Msg_Hello(proto: final proto, caps: final caps):
+        sse_encode_i_32(7, serializer);
         sse_encode_u_16(proto, serializer);
         sse_encode_list_String(caps, serializer);
       case Msg_Module(id: final id, v: final v, payload: final payload):
-        sse_encode_i_32(7, serializer);
+        sse_encode_i_32(8, serializer);
         sse_encode_String(id, serializer);
         sse_encode_u_16(v, serializer);
         sse_encode_String(payload, serializer);
       case Msg_Online():
-        sse_encode_i_32(8, serializer);
-      case Msg_Problem(text: final text):
         sse_encode_i_32(9, serializer);
+      case Msg_Problem(text: final text):
+        sse_encode_i_32(10, serializer);
         sse_encode_String(text, serializer);
     }
   }

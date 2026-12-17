@@ -141,6 +141,20 @@ impl Relay {
         n
     }
 
+    /// A paired phone's name (cleaned like `phones`), or "a phone".
+    pub fn name_of(&self, key: &str) -> String {
+        self.phones().into_iter().find(|(k, _)| k == key).map_or_else(|| "a phone".into(), |(_, n)| n)
+    }
+
+    /// Like broadcast_where, but not to `except` (the phone that did it already knows).
+    pub fn broadcast_others(&mut self, body: Body, except: &str, wanted: impl Fn(&Hello) -> bool) {
+        for i in 0..self.peers.len() {
+            if self.peers[i].public != except && self.caps.get(&self.peers[i].public).is_some_and(&wanted) {
+                self.seal_and_send(i, &body);
+            }
+        }
+    }
+
     /// Answer one phone only (replies to its questions). Every post counts against the
     /// relay's per-IP rate limit, which the PC and phones often share behind one router.
     pub fn send(&mut self, to: &str, body: Body) {

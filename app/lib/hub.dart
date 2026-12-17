@@ -118,6 +118,13 @@ class Hub extends ChangeNotifier {
   /// ponytail: memory only; the audit list (G6) will keep them on the PC.
   final List<Alert> alerts = [];
 
+  /// Parent actions on the PC, newest first (protocol 8). [news]: ones done on another
+  /// phone or at the PC since the app started, for a notification.
+  List<rust.AuditItem> audit = [];
+  final List<rust.AuditItem> news = [];
+
+  Future<void> requestAudit() => rust.requestAudit(statePath: statePath, stateKey: stateKey);
+
   void dismissAlert(Alert a) {
     alerts.remove(a);
     notifyListeners();
@@ -264,6 +271,13 @@ class Hub extends ChangeNotifier {
           ..removeWhere((x) => x.id == a.id)
           ..insert(0, a);
         if (alerts.length > 20) alerts.removeLast();
+      case rust.Msg_Audit(:final entries, :final fresh):
+        if (fresh) {
+          audit = [...entries, ...audit];
+          news.addAll(entries);
+        } else {
+          audit = entries;
+        }
       case rust.Msg_Hello(:final proto, :final caps):
         pcProto = proto;
         pcCaps = caps;

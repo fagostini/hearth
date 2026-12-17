@@ -43,6 +43,9 @@ Future<void> requestStatus({required String statePath, required List<int> stateK
 Future<void> requestHistory({required String statePath, required List<int> stateKey}) =>
     RustLib.instance.api.crateApiRequestHistory(statePath: statePath, stateKey: stateKey);
 
+Future<void> requestAudit({required String statePath, required List<int> stateKey}) =>
+    RustLib.instance.api.crateApiRequestAudit(statePath: statePath, stateKey: stateKey);
+
 Future<void> requestRules({required String statePath, required List<int> stateKey}) =>
     RustLib.instance.api.crateApiRequestRules(statePath: statePath, stateKey: stateKey);
 
@@ -120,6 +123,31 @@ class AppUse {
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is AppUse && runtimeType == other.runtimeType && app == other.app && seconds == other.seconds;
+}
+
+/// One parent action on the PC (protocol 8); see hearth_core::AuditEntry.
+class AuditItem {
+  final PlatformInt64 at;
+  final String who;
+  final String kind;
+  final String user;
+  final int n;
+
+  const AuditItem({required this.at, required this.who, required this.kind, required this.user, required this.n});
+
+  @override
+  int get hashCode => at.hashCode ^ who.hashCode ^ kind.hashCode ^ user.hashCode ^ n.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AuditItem &&
+          runtimeType == other.runtimeType &&
+          at == other.at &&
+          who == other.who &&
+          kind == other.kind &&
+          user == other.user &&
+          n == other.n;
 }
 
 class ChildHistory {
@@ -241,6 +269,10 @@ sealed class Msg with _$Msg {
 
   /// A child seems to be getting around the rules (protocol 5).
   const factory Msg.alert({required String user, required String kind, required String app}) = Msg_Alert;
+
+  /// Parent actions, newest first (protocol 8). `new`: just done on another phone or at
+  /// the PC; else the answer to `request_audit`.
+  const factory Msg.audit({required List<AuditItem> entries, required bool fresh}) = Msg_Audit;
 
   /// The PC's answer to `hello`: its protocol version and the modules it has.
   const factory Msg.hello({required int proto, required List<String> caps}) = Msg_Hello;

@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 /// Message protocol version, sent in `Body::Hello`. 1 = before Hello existed (a peer that
 /// never sends Hello is version 1 and understands none of the variants added since).
 /// 2 = Hello, Module. 3 = Lock, Grant. 4 = Rules.allowed. 5 = Alert. 6 = WebRule.categories.
-/// 7 = allowlist mode (Rules.apps_only, WebRule.allow_only / allow).
-pub const PROTO: u16 = 7;
+/// 7 = allowlist mode (Rules.apps_only, WebRule.allow_only / allow). 8 = GetAudit, Audit.
+pub const PROTO: u16 = 8;
 
 /// Ready-made blocklists a WebRule can turn on, by name.
 pub const CATEGORIES: &[&str] = &["adult", "gambling", "social", "malware"];
@@ -99,6 +99,20 @@ pub struct WebRule {
     pub allow: Option<Vec<String>>,
 }
 
+/// One parent action on the PC. The phone words it from `kind`: "approved" / "grant" /
+/// "pin" (`n` minutes), "declined", "lock", "unlock", "rules", "pinfail"; others: a generic line.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+pub struct AuditEntry {
+    /// Unix seconds.
+    pub at: i64,
+    /// The phone's name, "PC" (`sudo hearthd …`) or "PIN" (the parent PIN at the PC).
+    pub who: String,
+    pub kind: String,
+    pub user: String,
+    #[serde(default)]
+    pub n: u32,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 pub struct DayUse {
     /// "YYYY-MM-DD", oldest first.
@@ -140,6 +154,11 @@ pub enum Body {
     GetHistory,
     /// PC -> phone: the last 7 days per child.
     History { children: Vec<ChildHistory> },
+    /// Phone -> PC (protocol 8): send the audit list.
+    GetAudit,
+    /// PC -> phone (protocol 8): parent actions, newest first. `new`: it just happened (sent
+    /// to the other phones, so a second parent hears about it); else the answer to GetAudit.
+    Audit { entries: Vec<AuditEntry>, new: bool },
     /// Phone -> PC: send Rules.
     GetRules,
     /// PC -> phone: every child's current rules (also the answer to SetRules).
@@ -249,6 +268,8 @@ mod tests {
             Body::Lock { user: "mia".into(), on: true },
             Body::Grant { user: "mia".into(), minutes: 15 },
             Body::Alert { user: "mia".into(), kind: "reopen".into(), app: "minecraft".into() },
+            Body::GetAudit,
+            Body::Audit { entries: vec![AuditEntry { at: 1, who: "Anna's phone".into(), kind: "grant".into(), user: "mia".into(), n: 15 }], new: true },
             Body::Module { id: "learning".into(), v: 1, payload: serde_json::json!({"task": "spelling", "done": true}) },
         ] {
             let wire = Channel::new(&phone, &mut phone_peer).unwrap().seal(b.clone(), 2).unwrap();

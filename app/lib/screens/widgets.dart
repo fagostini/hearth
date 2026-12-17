@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../main.dart';
 import '../model.dart';
 import '../hub.dart';
+import '../src/rust/api.dart' as rust;
 
 // ---------- shared pieces ----------
 
@@ -238,6 +239,22 @@ String appName(String id) {
 }
 
 /// What a tamper alert means, in words.
+/// One parent action, in words: "Anna's phone gave Mia 15 more minutes".
+String auditText(rust.AuditItem e) {
+  final name = Hub.display(e.user);
+  return switch (e.kind) {
+    'approved' => '${e.who} said yes to $name: ${e.n} more minutes',
+    'declined' => '${e.who} said no to $name\'s request',
+    'grant' => '${e.who} gave $name ${e.n} more minutes',
+    'pin' => 'Parent PIN gave $name ${e.n} more minutes',
+    'pinfail' => 'Wrong parent PIN 5 times on $name\'s account',
+    'lock' => '${e.who} locked $name for today',
+    'unlock' => '${e.who} unlocked $name',
+    'rules' => '${e.who} changed $name\'s rules',
+    _ => '${e.who}: ${e.kind} for $name',
+  };
+}
+
 String alertText(Alert a) {
   final name = Hub.display(a.user), app = appName(a.app);
   return switch (a.kind) {

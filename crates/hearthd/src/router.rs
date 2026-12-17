@@ -27,12 +27,20 @@ impl Daemon {
                 return;
             }
             api::Event::Grant { user, minutes, reply } => {
-                let res = self.give_time(&user, minutes, "at the PC").await.map(|m| format!("Gave {user} {m} more minutes today."));
+                let res = self.give_time(&user, minutes, "at the PC").await;
+                if let Ok(m) = res {
+                    self.audit("PC", "", "grant", &user, m, true);
+                }
+                let res = res.map(|m| format!("Gave {user} {m} more minutes today."));
                 let _ = reply.send(res);
                 return;
             }
             api::Event::SetLock { user, on, reply } => {
-                let res = self.set_lock(&user, on, "at the PC").await.map(|()| {
+                let res = self.set_lock(&user, on, "at the PC").await;
+                if res.is_ok() {
+                    self.audit("PC", "", if on { "lock" } else { "unlock" }, &user, 0, true);
+                }
+                let res = res.map(|()| {
                     if on { format!("{user} is locked for the rest of today.") } else { format!("{user} is unlocked.") }
                 });
                 let _ = reply.send(res);
@@ -126,6 +134,7 @@ impl Daemon {
                         c.set_rules(rules.clone()).and_then(|()| store.save_rules(&rules))
                     }
                 };
+                let ok = res.is_ok();
                 match res {
                     Ok(()) => {
                         info!(user = rules.user, "rules changed from the phone");
@@ -138,6 +147,10 @@ impl Daemon {
                 }
                 // Always answer with what is in force now, so the app shows the truth.
                 r.broadcast(hearth_core::Body::Rules { children: children.iter().map(|c| c.rules.clone()).collect() });
+                if ok {
+                    let who = r.name_of(&from);
+                    self.audit(&who, &from, "rules", &rules.user, 0, true);
+                }
             }
             hearth_core::Body::GetStatus => {
                 r.send(&from, status_body(children, &self.status));
@@ -163,23 +176,46 @@ impl Daemon {
                         "Your parent said no this time.".to_string()
                     };
                     c.answer = (c.answer.0 + 1, text);
+                    let (user, n) = (c.user.clone(), if approve { minutes.min(240) } else { 0 });
+                    let who = r.name_of(&from);
+                    self.audit(&who, &from, if approve { "approved" } else { "declined" }, &user, n, true);
                 } else {
                     // Answered after midnight, after a restart, or on another phone.
                     r.send(&from, hearth_core::Body::Notice { text: "That request had already expired, so nothing changed.".into() });
                 }
             }
+            hearth_core::Body::GetAudit => match store.audit_list(100) {
+                Ok(entries) => r.send(&from, hearth_core::Body::Audit { entries, new: false }),
+                Err(e) => warn!("{e:#}: audit list not read"),
+            },
             hearth_core::Body::Module { id, v, payload } => self.module_received(&id, v, &payload).await,
             hearth_core::Body::Lock { user, on } => {
-                if let Err(e) = self.set_lock(&user, on, "from the phone").await {
-                    self.notice(&from, e);
+                let who = r.name_of(&from);
+                match self.set_lock(&user, on, "from the phone").await {
+                    Ok(()) => self.audit(&who, &from, if on { "lock" } else { "unlock" }, &user, 0, true),
+                    Err(e) => self.notice(&from, e),
                 }
             }
             hearth_core::Body::Grant { user, minutes } => {
-                if let Err(e) = self.give_time(&user, minutes, "from the phone").await {
-                    self.notice(&from, e);
+                let who = r.name_of(&from);
+                match self.give_time(&user, minutes, "from the phone").await {
+                    Ok(m) => self.audit(&who, &from, "grant", &user, m, true),
+                    Err(e) => self.notice(&from, e),
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Keep a parent action for the audit list; with `tell`, send it to the other phones
+    /// (not `from`, which did it) so a second parent hears about it.
+    fn audit(&mut self, who: &str, from: &str, kind: &str, user: &str, n: u32, tell: bool) {
+        let e = hearth_core::AuditEntry { at: chrono::Utc::now().timestamp(), who: who.into(), kind: kind.into(), user: user.into(), n };
+        if let Err(e) = self.store.audit_add(&e) {
+            warn!("{e:#}: audit entry not saved");
+        }
+        if let Some(r) = self.relay.as_mut().filter(|_| tell) {
+            r.broadcast_others(hearth_core::Body::Audit { entries: vec![e], new: true }, from, |h| h.proto >= 8);
         }
     }
 
@@ -246,6 +282,7 @@ impl Daemon {
         if !crate::pin::check(&stored, pin) {
             warn!(user, "wrong parent PIN");
             if self.enf.pin_fails.fail(uid, now) {
+                self.audit("PIN", "", "pinfail", &user, 0, false); // the alert already tells them
                 if let Some(r) = self.relay.as_mut() {
                     r.broadcast_where(alert("pinfail", String::new()), |h| h.proto >= 5);
                 }
@@ -256,6 +293,7 @@ impl Daemon {
         self.enf.pin_fails.ok(uid);
         match self.give_time(&user, minutes.clamp(5, 120), "with the parent PIN").await {
             Ok(m) => {
+                self.audit("PIN", "", "pin", &user, m, false); // the alert already tells them
                 if let Some(r) = self.relay.as_mut() {
                     r.broadcast_where(alert("pin", m.to_string()), |h| h.proto >= 5);
                 }

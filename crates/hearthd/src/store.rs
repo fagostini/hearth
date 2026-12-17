@@ -27,6 +27,8 @@ const MIGRATIONS: &[&str] = &[
     "CREATE TABLE parent_lock (day TEXT NOT NULL, uid INTEGER NOT NULL, PRIMARY KEY (day, uid))",
     // Small settings: the parent PIN (salted hash).
     "CREATE TABLE setting (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+    // Parent actions for the audit list (Body::Audit), kept 30 days.
+    "CREATE TABLE audit (at INTEGER NOT NULL, who TEXT NOT NULL, kind TEXT NOT NULL, user TEXT NOT NULL, n INTEGER NOT NULL)",
 ];
 
 fn migrate(db: &Connection) -> anyhow::Result<()> {
@@ -96,6 +98,20 @@ impl Store {
         let id = fs::read_to_string("/proc/sys/kernel/random/uuid")?.trim().to_string();
         self.0.execute("INSERT INTO child (user, id) VALUES (?1, ?2) ON CONFLICT (user) DO NOTHING", params![user, id])?;
         Ok(self.0.query_row("SELECT id FROM child WHERE user = ?1", params![user], |r| r.get(0))?)
+    }
+
+    /// Add an audit entry and forget those older than 30 days.
+    pub fn audit_add(&self, e: &hearth_core::AuditEntry) -> anyhow::Result<()> {
+        self.0.execute("INSERT INTO audit (at, who, kind, user, n) VALUES (?1, ?2, ?3, ?4, ?5)", params![e.at, e.who, e.kind, e.user, e.n])?;
+        self.0.execute("DELETE FROM audit WHERE at < ?1", params![e.at - 30 * 86400])?;
+        Ok(())
+    }
+
+    /// The newest `limit` entries, newest first.
+    pub fn audit_list(&self, limit: u32) -> anyhow::Result<Vec<hearth_core::AuditEntry>> {
+        let mut q = self.0.prepare("SELECT at, who, kind, user, n FROM audit ORDER BY at DESC, rowid DESC LIMIT ?1")?;
+        let rows = q.query_map(params![limit], |r| Ok(hearth_core::AuditEntry { at: r.get(0)?, who: r.get(1)?, kind: r.get(2)?, user: r.get(3)?, n: r.get(4)? }))?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     pub fn setting(&self, key: &str) -> anyhow::Result<Option<String>> {
@@ -227,6 +243,13 @@ mod tests {
         assert_eq!(s.setting("pin").unwrap().as_deref(), Some("c$d"));
         s.set_setting("pin", None).unwrap();
         assert_eq!(s.setting("pin").unwrap(), None);
+        let e = |at, kind: &str| hearth_core::AuditEntry { at, who: "PC".into(), kind: kind.into(), user: "mia".into(), n: 15 };
+        s.audit_add(&e(1_000_000, "grant")).unwrap();
+        s.audit_add(&e(5_000_000, "lock")).unwrap();
+        s.audit_add(&e(5_000_000, "unlock")).unwrap();
+        let list = s.audit_list(10).unwrap();
+        assert_eq!(list.iter().map(|e| e.kind.as_str()).collect::<Vec<_>>(), ["unlock", "lock"], "newest first, over 30 days gone");
+        assert_eq!(s.audit_list(1).unwrap().len(), 1);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

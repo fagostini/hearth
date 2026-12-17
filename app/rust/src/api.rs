@@ -26,6 +26,15 @@ pub struct Kid {
     pub blocked_n: u32,
 }
 
+/// One parent action on the PC (protocol 8); see hearth_core::AuditEntry.
+pub struct AuditItem {
+    pub at: i64,
+    pub who: String,
+    pub kind: String,
+    pub user: String,
+    pub n: u32,
+}
+
 pub struct Rules {
     pub user: String,
     pub school_minutes: u32,
@@ -127,6 +136,9 @@ pub enum Msg {
     Notice { text: String },
     /// A child seems to be getting around the rules (protocol 5).
     Alert { user: String, kind: String, app: String },
+    /// Parent actions, newest first (protocol 8). `new`: just done on another phone or at
+    /// the PC; else the answer to `request_audit`.
+    Audit { entries: Vec<AuditItem>, fresh: bool },
     /// The PC's answer to `hello`: its protocol version and the modules it has.
     Hello { proto: u16, caps: Vec<String> },
     /// A module's message; `payload` is JSON.
@@ -169,6 +181,10 @@ pub fn request_status(state_path: String, state_key: Vec<u8>) -> anyhow::Result<
 
 pub fn request_history(state_path: String, state_key: Vec<u8>) -> anyhow::Result<()> {
     client::send(Path::new(&state_path), Some(&key(&state_key)?), Body::GetHistory)
+}
+
+pub fn request_audit(state_path: String, state_key: Vec<u8>) -> anyhow::Result<()> {
+    client::send(Path::new(&state_path), Some(&key(&state_key)?), Body::GetAudit)
 }
 
 pub fn request_rules(state_path: String, state_key: Vec<u8>) -> anyhow::Result<()> {
@@ -236,6 +252,10 @@ fn to_msg(body: Body) -> Option<Msg> {
                 Body::Rules { children } => Msg::Rules { children: children.into_iter().map(Rules::from).collect() },
                 Body::Notice { text } => Msg::Notice { text },
                 Body::Alert { user, kind, app } => Msg::Alert { user, kind, app },
+                Body::Audit { entries, new } => Msg::Audit {
+                    entries: entries.into_iter().map(|e| AuditItem { at: e.at, who: e.who, kind: e.kind, user: e.user, n: e.n }).collect(),
+                    fresh: new,
+                },
                 Body::Hello { proto, caps } => Msg::Hello { proto, caps },
                 Body::Module { id, v, payload } => Msg::Module { id, v, payload: payload.to_string() },
         _ => return None,

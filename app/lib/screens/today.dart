@@ -10,6 +10,7 @@ import '../model.dart';
 import 'widgets.dart';
 import 'request.dart';
 import 'pair.dart';
+import 'activity.dart';
 import 'modules.dart';
 import '../modules.dart';
 import '../src/rust/api.dart' as rust;
@@ -289,6 +290,15 @@ Future<void> _pcSheet(BuildContext context) async {
               Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PairScreen()));
             },
           ),
+          if (h == null || h.pcProto >= 8)
+            ListTile(
+              leading: const Icon(Icons.history),
+              title: const Text('Activity'),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ActivityScreen()));
+              },
+            ),
           if (modules.isNotEmpty)
             ListTile(
               leading: const Icon(Icons.extension_outlined),
