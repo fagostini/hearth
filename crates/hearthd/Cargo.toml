@@ -31,6 +31,8 @@ zbus = { version = "6.5.0", default-features = false, features = ["tokio", "prox
 name = "hearth"
 section = "admin"
 depends = "$auto, nftables, sudo"
+# The child's "My screen time" window (hearth-agent --show) is a zenity or kdialog dialog.
+recommends = "zenity | kdialog"
 extended-description = """\
 Screen time limits, allowed hours, per-app limits and web filtering for children's \
 accounts on a family PC, with a parent app for the phone (time requests, rules, \
@@ -40,6 +42,7 @@ assets = [
     ["target/release/hearth-agent", "usr/bin/", "755"],
     ["../../data/dbus/org.hearth.Daemon1.conf", "usr/share/dbus-1/system.d/", "644"],
     ["../../data/autostart/org.hearth.Agent.desktop", "etc/xdg/autostart/", "644"],
+    ["../../data/applications/org.hearth.Status.desktop", "usr/share/applications/", "644"],
     ["../../data/hearthd.toml.example", "usr/share/doc/hearth/", "644"],
     ["../../README.md", "usr/share/doc/hearth/", "644"],
 ]
@@ -54,6 +57,7 @@ systemd-units = [
 name = "hearth"
 summary = "Parental controls for Linux family PCs"
 requires = { nftables = "*", sudo = "*" }
+recommends = { zenity = "*" } # KDE spins ship kdialog, which --show also uses
 post_install_script = "packaging/rpm/post_install.sh"
 pre_uninstall_script = "packaging/rpm/pre_uninstall.sh"
 assets = [
@@ -63,6 +67,7 @@ assets = [
     { source = "data/systemd/hearth-dns.service", dest = "/usr/lib/systemd/system/hearth-dns.service", mode = "644" },
     { source = "data/dbus/org.hearth.Daemon1.conf", dest = "/usr/share/dbus-1/system.d/org.hearth.Daemon1.conf", mode = "644" },
     { source = "data/autostart/org.hearth.Agent.desktop", dest = "/etc/xdg/autostart/org.hearth.Agent.desktop", mode = "644", config = true },
+    { source = "data/applications/org.hearth.Status.desktop", dest = "/usr/share/applications/org.hearth.Status.desktop", mode = "644" },
     { source = "data/hearthd.toml.example", dest = "/usr/share/doc/hearth/hearthd.toml.example", mode = "644", doc = true },
     { source = "README.md", dest = "/usr/share/doc/hearth/README.md", mode = "644", doc = true },
     { source = "LICENSE", dest = "/usr/share/licenses/hearth/LICENSE", mode = "644", doc = true },

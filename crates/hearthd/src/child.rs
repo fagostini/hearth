@@ -193,3 +193,122 @@ pub fn status_body(children: &[Child], shared: &api::Shared) -> hearth_core::Bod
             .collect(),
     }
 }
+
+/// "org.kde.gcompris" -> "Gcompris", "minecraft_minecraft" -> "Minecraft" (like the app).
+fn app_name(id: &str) -> String {
+    let last = id.rsplit('.').next().unwrap_or(id).split('_').next().unwrap_or(id);
+    let mut c = last.chars();
+    c.next().map_or_else(|| id.to_string(), |f| f.to_uppercase().chain(c).collect())
+}
+
+fn hm(secs: u64) -> String {
+    let m = secs.div_ceil(60);
+    match (m / 60, m % 60) {
+        (0, m) => format!("{m} min"),
+        (h, 0) => format!("{h} h"),
+        (h, m) => format!("{h} h {m} min"),
+    }
+}
+
+/// The child's own view of today: time, why it's locked, and every rule that applies to them,
+/// in plain lines (the child's status window shows it as is). `left_s` < 0: no limit.
+pub fn my_day(c: &Child, left_s: i64, weekday: usize) -> String {
+    let mut out = Vec::new();
+    let used = hm(c.used.as_secs());
+    out.push(if left_s < 0 { format!("No daily limit · {used} used today") } else { format!("{} left today · {used} used", hm(left_s as u64)) });
+    if c.parent_lock {
+        out.push("Your parent locked the PC for today.".into());
+    } else if c.only_allowed {
+        out.push("Time's up: only your always-allowed apps work now.".into());
+    } else if c.over_hours {
+        out.push("Outside your allowed hours.".into());
+    }
+    if let Some((a, b)) = c.days[weekday].window {
+        out.push(format!("Allowed today: {}–{}", a.format("%H:%M"), b.format("%H:%M")));
+    }
+    let apps: Vec<String> = c
+        .rules
+        .apps
+        .iter()
+        .map(|a| match a.minutes {
+            0 => format!("{} blocked", app_name(&a.app)),
+            m => format!("{} {} of {}", app_name(&a.app), hm(c.app_used.get(&a.app).map_or(0, |d| d.as_secs())), hm(m as u64 * 60)),
+        })
+        .collect();
+    if !apps.is_empty() {
+        out.push(format!("Apps: {}", apps.join(", ")));
+    }
+    if let Some(allowed) = c.rules.allowed.as_deref().filter(|a| !a.is_empty()) {
+        let names: Vec<String> = allowed.iter().map(|a| app_name(a)).collect();
+        let only = if c.rules.apps_only == Some(true) { " (the only apps you can use)" } else { " (even when time is up)" };
+        out.push(format!("Always allowed: {}{only}", names.join(", ")));
+    }
+    if let Some(w) = &c.rules.web {
+        if w.allow_only == Some(true) {
+            out.push(format!("Websites: only {}", w.allow.as_deref().unwrap_or_default().join(", ")));
+        } else {
+            let mut web = vec!["Websites: filtered".to_string()];
+            if w.safesearch {
+                web.push("SafeSearch".into());
+            }
+            if !w.block.is_empty() {
+                web.push(match w.block.len() {
+                    1 => "1 blocked site".into(),
+                    n => format!("{n} blocked sites"),
+                });
+            }
+            let cats = w.categories.as_deref().unwrap_or_default();
+            if !cats.is_empty() {
+                web.push(format!("blocked: {}", cats.join(", ")));
+            }
+            out.push(web.join(" · "));
+        }
+    }
+    if let Some((_, m, _)) = &c.pending {
+        out.push(format!("Waiting for your parent: {m} more minutes"));
+    } else if c.answer.0 > 0 {
+        out.push(format!("Last answer: {}", c.answer.1));
+    }
+    out.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn my_day_in_words() {
+        let mut c = super::Child {
+            user: "mia".into(),
+            uid: 1001,
+            rules: Default::default(),
+            days: Default::default(),
+            app_limits: Default::default(),
+            used: std::time::Duration::from_secs(40 * 60),
+            app_used: [("minecraft".to_string(), std::time::Duration::from_secs(25 * 60))].into(),
+            over_since: None,
+            bonus: Default::default(),
+            pending: Some(("x".into(), 15, String::new())),
+            answer: (0, String::new()),
+            asked_at: None,
+            over_hours: false,
+            parent_lock: false,
+            only_allowed: false,
+            alerted: Default::default(),
+            closes: Default::default(),
+        };
+        c.rules.apps = vec![hearth_core::AppRule { app: "minecraft".into(), minutes: 60 }, hearth_core::AppRule { app: "org.vinegarhq.Sober".into(), minutes: 0 }];
+        c.rules.allowed = Some(vec!["org.kde.gcompris".into()]);
+        c.rules.web = Some(hearth_core::WebRule { safesearch: true, block: vec!["tiktok.com".into()], categories: Some(vec!["gambling".into()]), ..Default::default() });
+        c.days[0].window = Some((chrono::NaiveTime::from_hms_opt(7, 0, 0).unwrap(), chrono::NaiveTime::from_hms_opt(20, 30, 0).unwrap()));
+        assert_eq!(
+            super::my_day(&c, 80 * 60, 0),
+            "1 h 20 min left today · 40 min used\n\
+             Allowed today: 07:00–20:30\n\
+             Apps: Minecraft 25 min of 1 h, Sober blocked\n\
+             Always allowed: Gcompris (even when time is up)\n\
+             Websites: filtered · SafeSearch · 1 blocked site · blocked: gambling\n\
+             Waiting for your parent: 15 more minutes"
+        );
+        c.parent_lock = true;
+        assert!(super::my_day(&c, -1, 1).starts_with("No daily limit · 40 min used today\nYour parent locked the PC for today."));
+    }
+}

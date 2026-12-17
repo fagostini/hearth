@@ -11,6 +11,7 @@ use zbus::{proxy, Connection, Variant as Value};
 trait Daemon {
     fn status(&self) -> zbus::Result<(i64, String, String)>;
     fn request_extension(&self, minutes: u32, reason: &str) -> zbus::Result<String>;
+    fn my_day(&self) -> zbus::Result<String>;
 }
 
 #[proxy(
@@ -73,6 +74,7 @@ async fn main() -> zbus::Result<()> {
             println!("{}", DaemonProxy::new(&Connection::system().await?).await?.request_extension(minutes, &reason).await?);
             return Ok(());
         }
+        Some("--show") => return show().await,
         _ => {}
     }
     let notes = NotificationsProxy::new(&Connection::session().await?).await?;
@@ -150,6 +152,76 @@ async fn main() -> zbus::Result<()> {
     }
 }
 
+/// A desktop dialog through zenity (GNOME and most others) or kdialog (KDE): no GUI toolkit
+/// in the agent. Some(stdout) when the child pressed OK; None for Cancel, or neither installed.
+fn dialog(zenity: &[&str], kdialog: &[&str]) -> Option<String> {
+    for (bin, args) in [("zenity", zenity), ("kdialog", kdialog)] {
+        match std::process::Command::new(bin).args(args).output() {
+            Ok(out) => return out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => {
+                eprintln!("{bin}: {e}");
+                return None;
+            }
+        }
+    }
+    None
+}
+
+/// zenity's --text is Pango markup.
+fn markup(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+/// `hearth-agent --show`: the child's status window ("My screen time" in the app menu).
+async fn show() -> zbus::Result<()> {
+    let daemon = DaemonProxy::new(&Connection::system().await?).await?;
+    let text = match daemon.my_day().await {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("hearthd: {e}");
+            "Hearth isn't running on this PC right now.".into() // shown, not just printed
+        }
+    };
+    let limited = !text.starts_with("Hearth doesn't") && !text.starts_with("Hearth isn't");
+    let (title, ask) = ("My screen time", "Ask for more time");
+    let z = markup(&text);
+    let pressed = if limited {
+        dialog(
+            &["--question", "--title", title, "--text", &z, "--ok-label", ask, "--cancel-label", "Close", "--width", "420"],
+            &["--title", title, "--yes-label", ask, "--no-label", "Close", "--yesno", &text],
+        )
+    } else {
+        dialog(&["--info", "--title", title, "--text", &z], &["--title", title, "--msgbox", &text])
+    };
+    if pressed.is_none() || !limited {
+        if pressed.is_none() && which_dialog().is_none() {
+            println!("{text}"); // no dialog program: the terminal at least
+        }
+        return Ok(());
+    }
+    let how_long = "How many more minutes?";
+    let Some(minutes) = dialog(
+        &["--list", "--radiolist", "--title", ask, "--text", how_long, "--column", "", "--column", "Minutes", "TRUE", "15", "FALSE", "30", "FALSE", "60", "--hide-header"],
+        &["--title", ask, "--combobox", how_long, "15", "30", "60", "--default", "15"],
+    ) else {
+        return Ok(());
+    };
+    let minutes: u32 = minutes.parse().unwrap_or(ASK_MINUTES);
+    let why = "Why? Your parent sees this on their phone (optional).";
+    let Some(reason) = dialog(&["--entry", "--title", ask, "--text", why], &["--title", ask, "--inputbox", why]) else {
+        return Ok(());
+    };
+    let reply = daemon.request_extension(minutes, &reason).await.unwrap_or_else(|e| format!("Couldn't ask: {e}"));
+    dialog(&["--info", "--title", ask, "--text", &markup(&reply)], &["--title", ask, "--msgbox", &reply]);
+    Ok(())
+}
+
+fn which_dialog() -> Option<&'static str> {
+    let path = std::env::var_os("PATH")?;
+    ["zenity", "kdialog"].into_iter().find(|b| std::env::split_paths(&path).any(|d| d.join(b).is_file()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -164,5 +236,6 @@ mod tests {
         assert_eq!(due(i64::MAX, 0), None);
         assert_eq!(mins(59), "1 minute");
         assert_eq!(mins(61), "2 minutes");
+        assert_eq!(markup("<b>Tom & Jerry</b>"), "&lt;b&gt;Tom &amp; Jerry&lt;/b&gt;");
     }
 }

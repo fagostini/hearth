@@ -17,6 +17,8 @@ pub enum Event {
     Phones(oneshot::Sender<Vec<(String, String)>>),
     Unpair { key: String, reply: oneshot::Sender<Result<String, String>> },
     Ask { uid: u32, minutes: u32, reason: String, reply: oneshot::Sender<String> },
+    /// The caller's own day and rules, in words (the child's status window).
+    MyDay { uid: u32, reply: oneshot::Sender<String> },
     /// Modules1.Send, from a module (caller already checked).
     ModuleSend { id: String, payload: String, reply: oneshot::Sender<Result<u32, String>> },
     /// Modules1.Credit, from a module (caller already checked).
@@ -139,6 +141,14 @@ impl Api {
     ) -> fdo::Result<(i64, String, String)> {
         let uid = caller_uid(&hdr, conn).await?;
         Ok(self.shared.lock().unwrap().get(&uid).cloned().unwrap_or((-1, "unlimited".into(), String::new())))
+    }
+
+    /// The caller's day and rules in a few plain lines, for the child's own status window.
+    async fn my_day(&self, #[zbus(header)] hdr: Header<'_>, #[zbus(connection)] conn: &Connection) -> fdo::Result<String> {
+        let uid = caller_uid(&hdr, conn).await?;
+        let (reply, rx) = oneshot::channel();
+        self.tx.send(Event::MyDay { uid, reply }).map_err(|_| fdo::Error::Failed("daemon busy".into()))?;
+        rx.await.map_err(|_| fdo::Error::Failed("no answer".into()))
     }
 
     /// Child asks their parent for more time. Returns a sentence to show the child.

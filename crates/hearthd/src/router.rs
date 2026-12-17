@@ -4,6 +4,7 @@ use crate::{
     Daemon, api,
     child::{apply_web, history_body, status_body},
 };
+use chrono::Datelike;
 use std::time::{Duration, Instant};
 use tracing::{error, info, warn};
 
@@ -54,6 +55,16 @@ impl Daemon {
                         c.asked_at = Some(Instant::now());
                         r.broadcast(hearth_core::Body::ExtensionRequest { id, user: c.user.clone(), minutes, reason });
                         "Asked. You'll get a notification when your parent answers.".into()
+                    }
+                };
+                let _ = reply.send(msg);
+            }
+            api::Event::MyDay { uid, reply } => {
+                let msg = match children.iter().find(|c| c.uid == uid) {
+                    None => "Hearth doesn't limit this account.".to_string(),
+                    Some(c) => {
+                        let left = self.status.lock().unwrap().get(&uid).map_or(-1, |s| s.0);
+                        crate::child::my_day(c, left, chrono::Local::now().weekday().num_days_from_monday() as usize)
                     }
                 };
                 let _ = reply.send(msg);

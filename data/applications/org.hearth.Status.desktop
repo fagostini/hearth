@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=My screen time
+Comment=Time left today, your rules, and asking for more time
+Exec=/usr/bin/hearth-agent --show
+Icon=appointment-soon
+Categories=Utility;
+Keywords=hearth;screen time;parental;
