@@ -122,6 +122,38 @@ impl Daemon {
                 }
             }
             hearth_core::Body::Module { id, v, payload } => self.module_received(&id, v, &payload).await,
+            hearth_core::Body::Lock { user, on } => {
+                let Some(c) = children.iter_mut().find(|c| c.user == user) else {
+                    r.send(&from, hearth_core::Body::Notice { text: format!("No child called {user} on this PC.") });
+                    return;
+                };
+                if c.parent_lock != on {
+                    c.parent_lock = on;
+                    if let Err(e) = store.set_parent_lock(&self.day, c.uid, on) {
+                        error!(user, "{e:#}: lock applied but not saved");
+                    }
+                    info!(user, on, "parent lock from the phone");
+                    let text = if on { "Your parent locked the PC for today." } else { "Your parent unlocked the PC." };
+                    c.answer = (c.answer.0 + 1, text.into());
+                }
+                self.enf.announce = true;
+                self.tick().await; // lock (or free) the session now, not at the next tick
+            }
+            hearth_core::Body::Grant { user, minutes } => {
+                let Some(c) = children.iter_mut().find(|c| c.user == user) else {
+                    r.send(&from, hearth_core::Body::Notice { text: format!("No child called {user} on this PC.") });
+                    return;
+                };
+                let m = minutes.min(240);
+                c.bonus += Duration::from_secs(m as u64 * 60);
+                if let Err(e) = store.save_bonus(&self.day, c.uid, c.bonus.as_secs()) {
+                    error!(user, "{e:#}: extra time applied but not saved");
+                }
+                info!(user, minutes = m, "parent gave time from the phone");
+                c.answer = (c.answer.0 + 1, format!("Your parent gave you {m} more minutes."));
+                self.enf.announce = true;
+                self.tick().await;
+            }
             _ => {}
         }
     }

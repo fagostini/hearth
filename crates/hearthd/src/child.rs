@@ -30,6 +30,8 @@ pub struct Child {
     pub asked_at: Option<Instant>,
     /// Locked because it's outside the allowed hours (time may be left), not the daily limit.
     pub over_hours: bool,
+    /// A parent locked the child for the rest of today (Body::Lock).
+    pub parent_lock: bool,
 }
 
 impl Child {
@@ -83,6 +85,7 @@ pub fn load(store: &store::Store, day: &str, r: config::ChildRule, uid: u32) -> 
     info!(user = r.user, uid, id, school_min = rules.school_minutes, weekend_min = rules.weekend_minutes, used_s = used.as_secs(), "child");
     let app_used = store.load_apps(day, uid)?.into_iter().map(|(a, s)| (a, Duration::from_secs(s))).collect();
     let bonus = Duration::from_secs(store.load_bonus(day, uid)?);
+    let parent_lock = store.parent_lock(day, uid)?;
     let mut c = Child {
         user: r.user,
         uid,
@@ -97,6 +100,7 @@ pub fn load(store: &store::Store, day: &str, r: config::ChildRule, uid: u32) -> 
         answer: (0, String::new()),
         asked_at: None,
         over_hours: false,
+        parent_lock,
     };
     c.set_rules(rules).with_context(|| format!("saved rules for {}", c.user))?;
     Ok(c)
@@ -142,7 +146,15 @@ pub fn status_body(children: &[Child], shared: &api::Shared) -> hearth_core::Bod
             .iter()
             .map(|c| {
                 let (left, state, _) = map.get(&c.uid).cloned().unwrap_or((-1, "ok".into(), String::new()));
-                let reason = if state != "over" { "" } else if c.over_hours { "hours" } else { "limit" };
+                let reason = if state != "over" {
+                    ""
+                } else if c.parent_lock {
+                    "parent"
+                } else if c.over_hours {
+                    "hours"
+                } else {
+                    "limit"
+                };
                 hearth_core::ChildStatus { user: c.user.clone(), used_s: c.used.as_secs() as i64, left_s: left, state, reason: reason.into() }
             })
             .collect(),

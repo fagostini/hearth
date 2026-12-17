@@ -29,6 +29,8 @@ pub struct State {
     last: Instant,
     last_wall: chrono::DateTime<chrono::Local>,
     last_save: Instant,
+    /// Send the phones a status after this tick (a parent's change took effect).
+    pub announce: bool,
 }
 
 impl State {
@@ -40,6 +42,7 @@ impl State {
             last: Instant::now(),
             last_wall: chrono::Local::now(),
             last_save: Instant::now(),
+            announce: false,
         }
     }
 }
@@ -77,6 +80,7 @@ impl Daemon {
                     (0, Default::default(), 0)
                 });
                 (c.used, c.app_used, c.bonus) = (Duration::from_secs(used), apps, Duration::from_secs(bonus));
+                c.parent_lock = store.parent_lock(&new_day, c.uid).unwrap_or(false);
                 c.pending = None;
             }
             self.day = new_day;
@@ -151,13 +155,14 @@ impl Daemon {
             let today = &c.days[wall.weekday().num_days_from_monday() as usize];
             let limit = Duration::from_secs(today.minutes * 60) + c.bonus;
             let over_limit = c.used >= limit;
-            let over = over_limit || outside(today.window, wall.time());
-            c.over_hours = over && !over_limit;
+            let over = over_limit || outside(today.window, wall.time()) || c.parent_lock;
+            c.over_hours = over && !over_limit && !c.parent_lock;
             if !over {
                 c.over_since = None; // back inside the window, or a new day reset `used`
             } else if c.over_since.is_none() && !mine.is_empty() {
                 // Kept across logouts, so logging in again doesn't restart the grace period.
-                info!(user = c.user, reason = if over_limit { "daily limit" } else { "outside allowed hours" }, "enforcing");
+                let reason = if c.parent_lock { "locked by a parent" } else if over_limit { "daily limit" } else { "outside allowed hours" };
+                info!(user = c.user, reason, "enforcing");
                 c.over_since = Some(now);
                 reached.push(c.user.clone());
             }
@@ -202,7 +207,7 @@ impl Daemon {
             }
         }
 
-        if !reached.is_empty() {
+        if !reached.is_empty() || std::mem::take(&mut st.announce) {
             if let Some(r) = self.relay.as_mut().filter(|r| r.paired() > 0) {
                 r.broadcast(status_body(&self.children, &self.status)); // a child just hit a limit
             }

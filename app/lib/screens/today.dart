@@ -123,31 +123,33 @@ class TodayScreen extends StatelessWidget {
           const SizedBox(height: 14),
         ],
         for (final c in kids) ...[
-          Panel(
-            child: Row(
-              children: [
-                Ring(child: c),
-                const SizedBox(width: 18),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(c.name, style: display(22, weight: 700)),
-                      const SizedBox(height: 6),
-                      Text(c.note, style: body(13, color: C.muted)),
-                      const SizedBox(height: 8),
-                      Pill(c.pill, bg: c.tint, fg: c.ink),
-                    ],
+          GestureDetector(
+            onTap: h != null && live && h.canAct && c.user.isNotEmpty ? () => _childSheet(context, h, c) : null,
+            child: Panel(
+              child: Row(
+                children: [
+                  Ring(child: c),
+                  const SizedBox(width: 18),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(c.name, style: display(22, weight: 700)),
+                        const SizedBox(height: 6),
+                        Text(c.note, style: body(13, color: C.muted)),
+                        const SizedBox(height: 8),
+                        Pill(c.pill, bg: c.tint, fg: c.ink),
+                      ],
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
           const SizedBox(height: 14),
         ],
         // What's in force, from the rules (the PC doesn't count blocked lookups yet).
-        if (demo ? 'SafeSearch on · 4 sites blocked today' : (live ? webSummary(h.rules.values) : null)
-            case final web?)
+        if (demo ? 'SafeSearch on · 4 sites blocked today' : (live ? webSummary(h.rules.values) : null) case final web?)
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
             decoration: BoxDecoration(
@@ -183,6 +185,55 @@ class TodayScreen extends StatelessWidget {
       child: list,
     );
   }
+}
+
+/// Tap on a child's card: lock now, or give time without waiting for a request.
+Future<void> _childSheet(BuildContext context, Hub h, Child c) async {
+  Future<void> run(BuildContext ctx, Future<void> Function() f, String done) async {
+    Navigator.of(ctx).pop();
+    final m = ScaffoldMessenger.of(context);
+    try {
+      await f();
+      m.showSnackBar(SnackBar(content: Text(done)));
+    } catch (e) {
+      m.showSnackBar(SnackBar(content: Text('Couldn\'t reach the PC: $e')));
+    }
+  }
+
+  await showModalBottomSheet<void>(
+    context: context,
+    builder: (ctx) => SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Text(c.name, style: display(20, weight: 700)),
+          ),
+          c.parentLock
+              ? ListTile(
+                  leading: const Icon(Icons.lock_open),
+                  title: const Text('Unlock'),
+                  onTap: () => run(ctx, () => h.lock(c, false), 'Unlocking ${c.name}…'),
+                )
+              : ListTile(
+                  leading: const Icon(Icons.lock_outline),
+                  title: const Text('Lock for today'),
+                  subtitle: const Text('Until midnight, or until you unlock'),
+                  onTap: () => run(ctx, () => h.lock(c, true), 'Locking ${c.name}…'),
+                ),
+          for (final m in const [15, 30, 60])
+            ListTile(
+              leading: const Icon(Icons.more_time),
+              title: Text('Give ${hm(m)} more'),
+              onTap: () => run(ctx, () => h.grant(c, m), 'Giving ${c.name} ${hm(m)}…'),
+            ),
+          const SizedBox(height: 8),
+        ],
+      ),
+    ),
+  );
 }
 
 /// The "Family PC" chip: pair again, and choose how wake-ups reach this phone.

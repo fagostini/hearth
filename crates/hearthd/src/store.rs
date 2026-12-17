@@ -23,6 +23,8 @@ const MIGRATIONS: &[&str] = &[
     "CREATE TABLE child (user TEXT PRIMARY KEY, id TEXT NOT NULL UNIQUE)",
     // Programs seen running as each app (apps::Learned).
     "CREATE TABLE app_exe (app TEXT NOT NULL, exe TEXT NOT NULL, PRIMARY KEY (app, exe))",
+    // Days a parent locked a child for (Body::Lock), so a restart keeps the lock.
+    "CREATE TABLE parent_lock (day TEXT NOT NULL, uid INTEGER NOT NULL, PRIMARY KEY (day, uid))",
 ];
 
 fn migrate(db: &Connection) -> anyhow::Result<()> {
@@ -92,6 +94,16 @@ impl Store {
         let id = fs::read_to_string("/proc/sys/kernel/random/uuid")?.trim().to_string();
         self.0.execute("INSERT INTO child (user, id) VALUES (?1, ?2) ON CONFLICT (user) DO NOTHING", params![user, id])?;
         Ok(self.0.query_row("SELECT id FROM child WHERE user = ?1", params![user], |r| r.get(0))?)
+    }
+
+    pub fn parent_lock(&self, day: &str, uid: u32) -> anyhow::Result<bool> {
+        Ok(self.0.query_row("SELECT 1 FROM parent_lock WHERE day = ?1 AND uid = ?2", params![day, uid], |_| Ok(())).optional()?.is_some())
+    }
+
+    pub fn set_parent_lock(&self, day: &str, uid: u32, on: bool) -> anyhow::Result<()> {
+        let sql = if on { "INSERT OR IGNORE INTO parent_lock (day, uid) VALUES (?1, ?2)" } else { "DELETE FROM parent_lock WHERE day = ?1 AND uid = ?2" };
+        self.0.execute(sql, params![day, uid])?;
+        Ok(())
     }
 
     pub fn load_learned(&self) -> anyhow::Result<crate::apps::Learned> {
@@ -187,6 +199,13 @@ mod tests {
         s.learn("org.kde.kcalc", "/usr/lib/firefox/firefox").unwrap(); // a renamed unit adds, never replaces
         s.learn("org.mozilla.firefox", "/usr/lib/firefox/firefox").unwrap();
         assert_eq!(s.load_learned().unwrap()["/usr/lib/firefox/firefox"].len(), 2);
+        assert!(!s.parent_lock("2026-11-21", 1001).unwrap());
+        s.set_parent_lock("2026-11-21", 1001, true).unwrap();
+        s.set_parent_lock("2026-11-21", 1001, true).unwrap();
+        assert!(s.parent_lock("2026-11-21", 1001).unwrap());
+        assert!(!s.parent_lock("2026-11-22", 1001).unwrap(), "only that day");
+        s.set_parent_lock("2026-11-21", 1001, false).unwrap();
+        assert!(!s.parent_lock("2026-11-21", 1001).unwrap());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

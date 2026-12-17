@@ -13,6 +13,8 @@ class Child {
     required this.locked,
     required this.note,
     required this.pill,
+    this.user = '',
+    this.parentLock = false,
   });
 
   final String name;
@@ -24,6 +26,8 @@ class Child {
   final bool locked;
   final String note; // e.g. "Minecraft open · 38 min today"
   final String pill; // e.g. "Until 20:30"
+  final String user; // Linux username on the PC; '' in demo data
+  final bool parentLock; // a parent locked it for today
 
   int get leftMin => (limitMin - usedMin).clamp(0, limitMin);
 }

@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 
 /// Message protocol version, sent in `Body::Hello`. 1 = before Hello existed (a peer that
 /// never sends Hello is version 1 and understands none of the variants added since).
-/// 2 = Hello, Module.
-pub const PROTO: u16 = 2;
+/// 2 = Hello, Module. 3 = Lock, Grant.
+pub const PROTO: u16 = 3;
 
 // ---------- messages ----------
 
@@ -21,8 +21,8 @@ pub struct ChildStatus {
     pub left_s: i64,
     /// "ok" or "over".
     pub state: String,
-    /// Why "over": "limit" (daily time used up) or "hours" (outside the allowed hours).
-    /// Empty from older PCs.
+    /// Why "over": "limit" (daily time used up), "hours" (outside the allowed hours) or
+    /// "parent" (a parent locked it for today). Empty from older PCs.
     #[serde(default)]
     pub reason: String,
 }
@@ -114,6 +114,10 @@ pub enum Body {
     /// Both ways: a module's own message. hearth-core never looks inside `payload`; the
     /// module's crate defines it. Only sent to a peer whose `caps` list `id`.
     Module { id: String, v: u16, payload: serde_json::Value },
+    /// Phone -> PC (protocol 3): lock a child for the rest of today (`on`), or lift that lock.
+    Lock { user: String, on: bool },
+    /// Phone -> PC (protocol 3): extra time for a child today, without a request.
+    Grant { user: String, minutes: u32 },
     /// A variant this build doesn't know (sent by a newer peer). Ignore it.
     #[serde(other)]
     Unknown,
@@ -163,6 +167,8 @@ mod tests {
 
         for b in [
             Body::Hello { proto: PROTO, caps: vec!["learning.v1".into()] },
+            Body::Lock { user: "mia".into(), on: true },
+            Body::Grant { user: "mia".into(), minutes: 15 },
             Body::Module { id: "learning".into(), v: 1, payload: serde_json::json!({"task": "spelling", "done": true}) },
         ] {
             let wire = Channel::new(&phone, &mut phone_peer).unwrap().seal(b.clone(), 2).unwrap();

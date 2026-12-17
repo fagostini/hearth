@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1276231991;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1044137977;
 
 // Section: executor
 
@@ -83,6 +83,49 @@ fn wire__crate__api__answer_impl(
                             api_state_key,
                             api_id,
                             api_approve,
+                            api_minutes,
+                        )?;
+                        std::result::Result::Ok(output_ok)
+                    })(),
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__grant_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "grant",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_state_path = <String>::sse_decode(&mut deserializer);
+            let api_state_key = <Vec<u8>>::sse_decode(&mut deserializer);
+            let api_user = <String>::sse_decode(&mut deserializer);
+            let api_minutes = <u32>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || {
+                        let output_ok = crate::api::grant(
+                            api_state_path,
+                            api_state_key,
+                            api_user,
                             api_minutes,
                         )?;
                         std::result::Result::Ok(output_ok)
@@ -194,6 +237,45 @@ fn wire__crate__api__listen_impl(
                     (move || {
                         let output_ok =
                             crate::api::listen(api_state_path, api_state_key, api_sink)?;
+                        std::result::Result::Ok(output_ok)
+                    })(),
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__lock_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "lock",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_state_path = <String>::sse_decode(&mut deserializer);
+            let api_state_key = <Vec<u8>>::sse_decode(&mut deserializer);
+            let api_user = <String>::sse_decode(&mut deserializer);
+            let api_on = <bool>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || {
+                        let output_ok =
+                            crate::api::lock(api_state_path, api_state_key, api_user, api_on)?;
                         std::result::Result::Ok(output_ok)
                     })(),
                 )
@@ -650,12 +732,14 @@ impl SseDecode for crate::api::Kid {
         let mut var_leftS = <i64>::sse_decode(deserializer);
         let mut var_over = <bool>::sse_decode(deserializer);
         let mut var_hours = <bool>::sse_decode(deserializer);
+        let mut var_parent = <bool>::sse_decode(deserializer);
         return crate::api::Kid {
             user: var_user,
             used_s: var_usedS,
             left_s: var_leftS,
             over: var_over,
             hours: var_hours,
+            parent: var_parent,
         };
     }
 }
@@ -949,17 +1033,19 @@ fn pde_ffi_dispatcher_primary_impl(
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
         1 => wire__crate__api__answer_impl(port, ptr, rust_vec_len, data_len),
-        2 => wire__crate__api__hello_impl(port, ptr, rust_vec_len, data_len),
-        4 => wire__crate__api__listen_impl(port, ptr, rust_vec_len, data_len),
-        5 => wire__crate__api__open_push_impl(port, ptr, rust_vec_len, data_len),
-        6 => wire__crate__api__pair_impl(port, ptr, rust_vec_len, data_len),
-        7 => wire__crate__api__poll_impl(port, ptr, rust_vec_len, data_len),
-        8 => wire__crate__api__request_history_impl(port, ptr, rust_vec_len, data_len),
-        9 => wire__crate__api__request_rules_impl(port, ptr, rust_vec_len, data_len),
-        10 => wire__crate__api__request_status_impl(port, ptr, rust_vec_len, data_len),
-        11 => wire__crate__api__send_module_impl(port, ptr, rust_vec_len, data_len),
-        12 => wire__crate__api__set_push_impl(port, ptr, rust_vec_len, data_len),
-        13 => wire__crate__api__set_rules_impl(port, ptr, rust_vec_len, data_len),
+        2 => wire__crate__api__grant_impl(port, ptr, rust_vec_len, data_len),
+        3 => wire__crate__api__hello_impl(port, ptr, rust_vec_len, data_len),
+        5 => wire__crate__api__listen_impl(port, ptr, rust_vec_len, data_len),
+        6 => wire__crate__api__lock_impl(port, ptr, rust_vec_len, data_len),
+        7 => wire__crate__api__open_push_impl(port, ptr, rust_vec_len, data_len),
+        8 => wire__crate__api__pair_impl(port, ptr, rust_vec_len, data_len),
+        9 => wire__crate__api__poll_impl(port, ptr, rust_vec_len, data_len),
+        10 => wire__crate__api__request_history_impl(port, ptr, rust_vec_len, data_len),
+        11 => wire__crate__api__request_rules_impl(port, ptr, rust_vec_len, data_len),
+        12 => wire__crate__api__request_status_impl(port, ptr, rust_vec_len, data_len),
+        13 => wire__crate__api__send_module_impl(port, ptr, rust_vec_len, data_len),
+        14 => wire__crate__api__set_push_impl(port, ptr, rust_vec_len, data_len),
+        15 => wire__crate__api__set_rules_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -972,7 +1058,7 @@ fn pde_ffi_dispatcher_sync_impl(
 ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
-        3 => wire__crate__api__is_paired_impl(ptr, rust_vec_len, data_len),
+        4 => wire__crate__api__is_paired_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -1055,6 +1141,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::Kid {
             self.left_s.into_into_dart().into_dart(),
             self.over.into_into_dart().into_dart(),
             self.hours.into_into_dart().into_dart(),
+            self.parent.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -1239,6 +1326,7 @@ impl SseEncode for crate::api::Kid {
         <i64>::sse_encode(self.left_s, serializer);
         <bool>::sse_encode(self.over, serializer);
         <bool>::sse_encode(self.hours, serializer);
+        <bool>::sse_encode(self.parent, serializer);
     }
 }
 

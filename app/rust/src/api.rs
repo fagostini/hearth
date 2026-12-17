@@ -17,6 +17,8 @@ pub struct Kid {
     pub over: bool,
     /// Over because it's outside the allowed hours (not the daily limit).
     pub hours: bool,
+    /// Over because a parent locked it for today.
+    pub parent: bool,
 }
 
 pub struct Rules {
@@ -145,6 +147,16 @@ pub fn set_rules(state_path: String, state_key: Vec<u8>, rules: Rules) -> anyhow
     client::send(Path::new(&state_path), Some(&key(&state_key)?), Body::SetRules { rules: rules.into() })
 }
 
+/// Lock a child for the rest of today, or lift that lock (protocol 3).
+pub fn lock(state_path: String, state_key: Vec<u8>, user: String, on: bool) -> anyhow::Result<()> {
+    client::send(Path::new(&state_path), Some(&key(&state_key)?), Body::Lock { user, on })
+}
+
+/// Extra time today without a request (protocol 3).
+pub fn grant(state_path: String, state_key: Vec<u8>, user: String, minutes: u32) -> anyhow::Result<()> {
+    client::send(Path::new(&state_path), Some(&key(&state_key)?), Body::Grant { user, minutes })
+}
+
 pub fn answer(state_path: String, state_key: Vec<u8>, id: String, approve: bool, minutes: u32) -> anyhow::Result<()> {
     client::send(Path::new(&state_path), Some(&key(&state_key)?), Body::ExtensionReply { id, approve, minutes })
 }
@@ -175,7 +187,7 @@ fn to_msg(body: Body) -> Option<Msg> {
                 Body::Status { children } => Msg::Status {
                     children: children
                         .into_iter()
-                        .map(|c| Kid { over: c.state == "over", hours: c.reason == "hours", user: c.user, used_s: c.used_s, left_s: c.left_s })
+                        .map(|c| Kid { over: c.state == "over", hours: c.reason == "hours", parent: c.reason == "parent", user: c.user, used_s: c.used_s, left_s: c.left_s })
                         .collect(),
                 },
                 Body::ExtensionRequest { id, user, minutes, reason } => Msg::Request { id, user, minutes, reason },

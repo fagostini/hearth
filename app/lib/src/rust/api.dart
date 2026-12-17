@@ -92,6 +92,32 @@ Future<void> setRules({
   rules: rules,
 );
 
+/// Lock a child for the rest of today, or lift that lock (protocol 3).
+Future<void> lock({
+  required String statePath,
+  required List<int> stateKey,
+  required String user,
+  required bool on_,
+}) => RustLib.instance.api.crateApiLock(
+  statePath: statePath,
+  stateKey: stateKey,
+  user: user,
+  on_: on_,
+);
+
+/// Extra time today without a request (protocol 3).
+Future<void> grant({
+  required String statePath,
+  required List<int> stateKey,
+  required String user,
+  required int minutes,
+}) => RustLib.instance.api.crateApiGrant(
+  statePath: statePath,
+  stateKey: stateKey,
+  user: user,
+  minutes: minutes,
+);
+
 Future<void> answer({
   required String statePath,
   required List<int> stateKey,
@@ -243,12 +269,16 @@ class Kid {
   /// Over because it's outside the allowed hours (not the daily limit).
   final bool hours;
 
+  /// Over because a parent locked it for today.
+  final bool parent;
+
   const Kid({
     required this.user,
     required this.usedS,
     required this.leftS,
     required this.over,
     required this.hours,
+    required this.parent,
   });
 
   @override
@@ -257,7 +287,8 @@ class Kid {
       usedS.hashCode ^
       leftS.hashCode ^
       over.hashCode ^
-      hours.hashCode;
+      hours.hashCode ^
+      parent.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -268,7 +299,8 @@ class Kid {
           usedS == other.usedS &&
           leftS == other.leftS &&
           over == other.over &&
-          hours == other.hours;
+          hours == other.hours &&
+          parent == other.parent;
 }
 
 @freezed

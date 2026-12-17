@@ -324,6 +324,14 @@ class Hub extends ChangeNotifier {
   }
 
   /// Answer a request; removes it from the list once sent.
+  /// The PC takes Lock and Grant (protocol 3).
+  bool get canAct => pcProto >= 3;
+
+  Future<void> lock(Child c, bool on) => rust.lock(statePath: statePath, stateKey: stateKey, user: c.user, on_: on);
+
+  Future<void> grant(Child c, int minutes) =>
+      rust.grant(statePath: statePath, stateKey: stateKey, user: c.user, minutes: minutes);
+
   Future<void> answer(TimeRequest r, {required bool approve, required int minutes}) async {
     await rust.answer(statePath: statePath, stateKey: stateKey, id: r.id, approve: approve, minutes: minutes);
     requests.removeWhere((x) => x.id == r.id);
@@ -353,7 +361,10 @@ class Hub extends ChangeNotifier {
     final unlimited = leftS < 0;
     final limit = unlimited ? 0 : used + (leftS + 59) ~/ 60;
     final over = k?.over ?? false;
+    final parent = k?.parent ?? false;
     return Child(
+      user: k?.user ?? name ?? '',
+      parentLock: parent,
       name: _display(k?.user ?? name ?? '?'),
       color: p.$1,
       tint: p.$2,
@@ -364,7 +375,11 @@ class Hub extends ChangeNotifier {
       note: unlimited ? '${hm(used)} used · no limit' : '${hm(used)} of ${hm(limit)} used',
       // Older PCs don't say why: plain "Locked" then.
       pill: over
-          ? (k?.hours == true ? 'Outside allowed hours' : (k == null ? 'Locked' : 'Limit reached'))
+          ? (parent
+                ? 'Locked by a parent'
+                : k?.hours == true
+                ? 'Outside allowed hours'
+                : (k == null ? 'Locked' : 'Limit reached'))
           : (unlimited ? 'No limit' : '${hm(limit - used)} left'),
     );
   }
