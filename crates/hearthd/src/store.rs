@@ -4,6 +4,38 @@ use std::{fs, os::unix::fs::PermissionsExt, path::Path};
 
 pub struct Store(Connection);
 
+/// Schema changes in order; `PRAGMA user_version` counts how many ran. Append, never edit:
+/// a released entry has already run on someone's PC. 1 is the 0.1 schema (IF NOT EXISTS, so
+/// a 0.1 database, which has those tables at version 0, passes through it unchanged).
+const MIGRATIONS: &[&str] = &[
+    "CREATE TABLE IF NOT EXISTS usage (
+        day TEXT NOT NULL, uid INTEGER NOT NULL, seconds INTEGER NOT NULL,
+        PRIMARY KEY (day, uid));
+     CREATE TABLE IF NOT EXISTS app_usage (
+        day TEXT NOT NULL, uid INTEGER NOT NULL, app TEXT NOT NULL, seconds INTEGER NOT NULL,
+        PRIMARY KEY (day, uid, app));
+     CREATE TABLE IF NOT EXISTS bonus (
+        day TEXT NOT NULL, uid INTEGER NOT NULL, seconds INTEGER NOT NULL,
+        PRIMARY KEY (day, uid));
+     CREATE TABLE IF NOT EXISTS rules (user TEXT PRIMARY KEY, json TEXT NOT NULL)",
+    // A child's household-wide id: stays the same when other devices (more PCs, a phone)
+    // join, where the Linux username means nothing.
+    "CREATE TABLE child (user TEXT PRIMARY KEY, id TEXT NOT NULL UNIQUE)",
+];
+
+fn migrate(db: &Connection) -> anyhow::Result<()> {
+    let at = db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? as usize;
+    if at > MIGRATIONS.len() {
+        // A newer Hearth ran here and was downgraded. Older code ignores newer tables.
+        tracing::warn!(db = at, known = MIGRATIONS.len(), "database is from a newer Hearth");
+    }
+    for (i, sql) in MIGRATIONS.iter().enumerate().skip(at) {
+        // One transaction per step: a crash leaves the database at a whole version.
+        db.execute_batch(&format!("BEGIN; {sql}; PRAGMA user_version = {}; COMMIT;", i + 1))?;
+    }
+    Ok(())
+}
+
 impl Store {
     pub fn open(path: &Path) -> anyhow::Result<Self> {
         if let Some(dir) = path.parent() {
@@ -11,18 +43,7 @@ impl Store {
         }
         let db = Connection::open(path)?;
         fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
-        db.execute_batch(
-            "CREATE TABLE IF NOT EXISTS usage (
-                day TEXT NOT NULL, uid INTEGER NOT NULL, seconds INTEGER NOT NULL,
-                PRIMARY KEY (day, uid));
-             CREATE TABLE IF NOT EXISTS app_usage (
-                day TEXT NOT NULL, uid INTEGER NOT NULL, app TEXT NOT NULL, seconds INTEGER NOT NULL,
-                PRIMARY KEY (day, uid, app));
-             CREATE TABLE IF NOT EXISTS bonus (
-                day TEXT NOT NULL, uid INTEGER NOT NULL, seconds INTEGER NOT NULL,
-                PRIMARY KEY (day, uid));
-             CREATE TABLE IF NOT EXISTS rules (user TEXT PRIMARY KEY, json TEXT NOT NULL)",
-        )?;
+        migrate(&db)?;
         Ok(Self(db))
     }
 
@@ -62,6 +83,13 @@ impl Store {
             params![r.user, serde_json::to_string(r)?],
         )?;
         Ok(())
+    }
+
+    /// The child's household id, made the first time it's asked for.
+    pub fn child_id(&self, user: &str) -> anyhow::Result<String> {
+        let id = fs::read_to_string("/proc/sys/kernel/random/uuid")?.trim().to_string();
+        self.0.execute("INSERT INTO child (user, id) VALUES (?1, ?2) ON CONFLICT (user) DO NOTHING", params![user, id])?;
+        Ok(self.0.query_row("SELECT id FROM child WHERE user = ?1", params![user], |r| r.get(0))?)
     }
 
     /// Seconds used and approved extra per day since `from` ("YYYY-MM-DD", inclusive).
@@ -134,6 +162,31 @@ mod tests {
         assert!(s.load_rules("mia").unwrap().is_none());
         s.save_rules(&r).unwrap();
         assert_eq!(s.load_rules("mia").unwrap(), Some(r));
+        let id = s.child_id("mia").unwrap();
+        assert_eq!(id.len(), 36);
+        assert_eq!(s.child_id("mia").unwrap(), id, "stable");
+        assert_ne!(s.child_id("leo").unwrap(), id);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn upgrades_a_0_1_database() {
+        let dir = std::env::temp_dir().join(format!("hearth-migrate-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("h.db");
+        {
+            // 0.1 made its tables without setting user_version.
+            let db = rusqlite::Connection::open(&path).unwrap();
+            db.execute_batch(super::MIGRATIONS[0]).unwrap();
+            db.execute("INSERT INTO usage VALUES ('2026-11-21', 1001, 90)", []).unwrap();
+        }
+        let s = super::Store::open(&path).unwrap();
+        assert_eq!(s.load("2026-11-21", 1001).unwrap(), 90, "data kept");
+        let v = s.0.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap() as usize;
+        assert_eq!(v, super::MIGRATIONS.len());
+        s.child_id("mia").unwrap();
+        drop(s);
+        super::Store::open(&path).unwrap(); // reopening runs nothing twice
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

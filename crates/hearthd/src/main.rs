@@ -92,7 +92,8 @@ fn load_child(store: &store::Store, day: &str, r: config::ChildRule, uid: u32) -
         }
     };
     let used = Duration::from_secs(store.load(day, uid)?);
-    info!(user = r.user, uid, school_min = rules.school_minutes, weekend_min = rules.weekend_minutes, used_s = used.as_secs(), "child");
+    let id = store.child_id(&r.user)?;
+    info!(user = r.user, uid, id, school_min = rules.school_minutes, weekend_min = rules.weekend_minutes, used_s = used.as_secs(), "child");
     let app_used = store.load_apps(day, uid)?.into_iter().map(|(a, s)| (a, Duration::from_secs(s))).collect();
     let bonus = Duration::from_secs(store.load_bonus(day, uid)?);
     let mut c = Child {
