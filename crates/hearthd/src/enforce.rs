@@ -9,7 +9,6 @@ use crate::{
 use chrono::Datelike;
 use std::{
     collections::{HashMap, HashSet},
-    path::PathBuf,
     time::{Duration, Instant},
 };
 use tracing::{error, info, warn};
@@ -26,7 +25,7 @@ pub struct State {
     /// ponytail: name list; add desktops as they're confirmed to manage IdleHint.
     idle_aware: HashSet<String>,
     ending: HashMap<String, Instant>,   // session id -> SIGTERM sent
-    closing: HashMap<PathBuf, Instant>, // app cgroup -> SIGTERM sent
+    closing: HashMap<apps::Target, Instant>, // app cgroup or process -> SIGTERM sent
     last: Instant,
     last_wall: chrono::DateTime<chrono::Local>,
     last_save: Instant,
@@ -110,7 +109,14 @@ impl Daemon {
             // Per-app "time open": only limited apps are tracked. An app with two
             // units (e.g. Flatpak + launcher scope) counts once.
             if !c.app_limits.is_empty() {
-                for (app, cgroups) in apps::running(c.uid) {
+                let (running, new) = apps::running(c.uid, &self.learned);
+                for (app, exe) in new {
+                    if let Err(e) = self.store.learn(&app, &exe) {
+                        warn!(app, exe, "{e:#}: learned program not saved");
+                    }
+                    self.learned.entry(exe).or_default().insert(app);
+                }
+                for (app, targets) in running {
                     let Some(limit) = c.app_limits.get(&app) else { continue };
                     let used = c.app_used.entry(app.clone()).or_default();
                     if counting {
@@ -119,7 +125,7 @@ impl Daemon {
                     if *used < *limit {
                         continue;
                     }
-                    for cg in cgroups {
+                    for cg in targets {
                         match st.closing.get(&cg) {
                             None => {
                                 info!(user = c.user, app, "app limit reached, closing");
@@ -159,6 +165,20 @@ impl Daemon {
             let state = if over { "over" } else { "ok" };
             let answer = if c.answer.0 == 0 { String::new() } else { format!("{}|{}", c.answer.0, c.answer.1) };
             self.status.lock().unwrap().insert(c.uid, (left.as_secs() as i64, state.into(), answer));
+            // Over and logged out, but lingering keeps the child's apps running (they'd
+            // run uncounted, outside any session). Turn linger off and close them.
+            if over && mine.is_empty() {
+                if session::lingers(&c.user) {
+                    warn!(user = c.user, "linger on while over the limit, turning it off");
+                    if let Err(e) = self.mgr.set_user_linger(c.uid, false, false).await {
+                        warn!(user = c.user, %e, "linger not turned off");
+                    }
+                }
+                if let Some(slice) = session::apps_left(c.uid) {
+                    info!(user = c.user, "apps still running after logout, closing");
+                    apps::kill_cgroup(&slice);
+                }
+            }
             for s in mine {
                 let res = match action(c.over_since.map(|t| now - t), self.grace, s.locked) {
                     Action::Nothing => continue,
@@ -199,7 +219,7 @@ impl Daemon {
                 warn!("firewall table gone, putting it back");
                 apply_web(&self.children, &self.web_path).await;
             }
-            st.closing.retain(|cg, _| cg.exists());
+            st.closing.retain(|t, _| t.alive());
             st.last_save = now;
         }
     }

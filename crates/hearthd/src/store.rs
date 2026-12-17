@@ -21,6 +21,8 @@ const MIGRATIONS: &[&str] = &[
     // A child's household-wide id: stays the same when other devices (more PCs, a phone)
     // join, where the Linux username means nothing.
     "CREATE TABLE child (user TEXT PRIMARY KEY, id TEXT NOT NULL UNIQUE)",
+    // Programs seen running as each app (apps::Learned).
+    "CREATE TABLE app_exe (app TEXT NOT NULL, exe TEXT NOT NULL, PRIMARY KEY (app, exe))",
 ];
 
 fn migrate(db: &Connection) -> anyhow::Result<()> {
@@ -90,6 +92,21 @@ impl Store {
         let id = fs::read_to_string("/proc/sys/kernel/random/uuid")?.trim().to_string();
         self.0.execute("INSERT INTO child (user, id) VALUES (?1, ?2) ON CONFLICT (user) DO NOTHING", params![user, id])?;
         Ok(self.0.query_row("SELECT id FROM child WHERE user = ?1", params![user], |r| r.get(0))?)
+    }
+
+    pub fn load_learned(&self) -> anyhow::Result<crate::apps::Learned> {
+        let mut q = self.0.prepare("SELECT exe, app FROM app_exe")?;
+        let mut out = crate::apps::Learned::new();
+        for row in q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
+            let (exe, app) = row?;
+            out.entry(exe).or_default().insert(app);
+        }
+        Ok(out)
+    }
+
+    pub fn learn(&self, app: &str, exe: &str) -> anyhow::Result<()> {
+        self.0.execute("INSERT OR IGNORE INTO app_exe (app, exe) VALUES (?1, ?2)", params![app, exe])?;
+        Ok(())
     }
 
     /// Seconds used and approved extra per day since `from` ("YYYY-MM-DD", inclusive).
@@ -166,6 +183,10 @@ mod tests {
         assert_eq!(id.len(), 36);
         assert_eq!(s.child_id("mia").unwrap(), id, "stable");
         assert_ne!(s.child_id("leo").unwrap(), id);
+        s.learn("org.mozilla.firefox", "/usr/lib/firefox/firefox").unwrap();
+        s.learn("org.kde.kcalc", "/usr/lib/firefox/firefox").unwrap(); // a renamed unit adds, never replaces
+        s.learn("org.mozilla.firefox", "/usr/lib/firefox/firefox").unwrap();
+        assert_eq!(s.load_learned().unwrap()["/usr/lib/firefox/firefox"].len(), 2);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

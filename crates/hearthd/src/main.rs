@@ -32,6 +32,8 @@ struct Daemon {
     mgr: session::ManagerProxy<'static>,
     uids: Vec<u32>,
     activity: activity::Activity,
+    /// Programs seen running as each app (see apps::running).
+    learned: apps::Learned,
     enf: enforce::State,
 }
 
@@ -180,7 +182,11 @@ async fn main() -> anyhow::Result<()> {
         .await?;
     let mgr = session::ManagerProxy::new(&conn).await?;
 
-    let mut d = Daemon { children, store, day, relay, status, web_path, grace, conn, mgr, uids, activity, enf: enforce::State::new() };
+    let learned = store.load_learned().unwrap_or_else(|e| {
+        error!("{e:#}: learned app programs not loaded; apps are matched by unit name only");
+        Default::default()
+    });
+    let mut d = Daemon { children, store, day, relay, status, web_path, grace, conn, mgr, uids, activity, learned, enf: enforce::State::new() };
     let mut ticker = tokio::time::interval(enforce::TICK);
     loop {
         tokio::select! {

@@ -10,6 +10,7 @@ pub trait Manager {
     fn list_sessions(&self) -> zbus::Result<Vec<(String, u32, String, String, OwnedObjectPath)>>;
     fn lock_session(&self, session_id: &str) -> zbus::Result<()>;
     fn terminate_session(&self, session_id: &str) -> zbus::Result<()>;
+    fn set_user_linger(&self, uid: u32, enable: bool, interactive: bool) -> zbus::Result<()>;
 }
 
 #[proxy(interface = "org.freedesktop.login1.Session", default_service = "org.freedesktop.login1")]
@@ -67,6 +68,19 @@ pub async fn list(conn: &Connection, mgr: &ManagerProxy<'_>, uids: &[u32]) -> zb
         }
     }
     Ok(out)
+}
+
+/// Lingering (`loginctl enable-linger`, which a user may turn on for themself) keeps the
+/// user's systemd manager, and every app it started, running after logout.
+pub fn lingers(user: &str) -> bool {
+    std::path::Path::new("/var/lib/systemd/linger").join(user).exists()
+}
+
+/// The user's app.slice still has processes (apps outliving the session).
+pub fn apps_left(uid: u32) -> Option<std::path::PathBuf> {
+    let slice = std::path::PathBuf::from(format!("/sys/fs/cgroup/user.slice/user-{uid}.slice/user@{uid}.service/app.slice"));
+    let busy = std::fs::read_to_string(slice.join("cgroup.events")).is_ok_and(|e| e.lines().any(|l| l == "populated 1"));
+    busy.then_some(slice)
 }
 
 /// Ask the session to end the way a normal logout would: SIGTERM every process in

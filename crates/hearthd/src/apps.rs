@@ -2,7 +2,11 @@
 //! Units follow systemd's Desktop Environment Integration naming:
 //! app[-<launcher>]-<AppID>[-<RANDOM>|@<RANDOM>].scope/.service, plus D-Bus
 //! activated apps as dbus-:<bus>-<AppID>@<n>.service. "-" inside IDs is escaped as \x2d.
-use std::{collections::HashMap, fs, path::PathBuf};
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    path::{Path, PathBuf},
+};
 
 /// Desktop-file app ID (without ".desktop") from a unit name, or None if it isn't an app unit.
 pub fn app_id(unit: &str) -> Option<String> {
@@ -31,53 +35,181 @@ pub fn app_id(unit: &str) -> Option<String> {
     (!id.is_empty() && !id.starts_with(':')).then_some(id)
 }
 
-/// Running apps of `uid`: app ID -> cgroup dirs (an app can have more than one unit).
-/// Empty cgroups (unit exiting) are skipped.
-/// ponytail: rescanned every tick; inotify on the tree if 15 s ever feels slow.
-pub fn running(uid: u32) -> HashMap<String, Vec<PathBuf>> {
-    let root = PathBuf::from(format!(
-        "/sys/fs/cgroup/user.slice/user-{uid}.slice/user@{uid}.service/app.slice"
-    ));
-    let mut out: HashMap<String, Vec<PathBuf>> = HashMap::new();
-    let mut stack = vec![root];
+/// Something to close: an app's own unit (the whole cgroup), or one process that runs a
+/// limited app's program from somewhere else (a terminal, a renamed unit).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Target {
+    Cgroup(PathBuf),
+    Pid(i32),
+}
+
+impl Target {
+    pub fn alive(&self) -> bool {
+        match self {
+            Target::Cgroup(cg) => cg.exists(),
+            Target::Pid(pid) => PathBuf::from(format!("/proc/{pid}")).exists(),
+        }
+    }
+}
+
+/// Programs seen running as each app: canonical exe path -> app IDs. Learned from app units
+/// (named by the desktop) and kept in the database, so the same program started any other way
+/// still counts. An exe may belong to several apps: a unit the child names after an unlimited
+/// app adds that app, it can't take the program away from the limited one.
+pub type Learned = HashMap<String, HashSet<String>>;
+
+/// App ID -> what to close.
+pub type Running = HashMap<String, Vec<Target>>;
+
+/// Interpreters and helpers run many different apps: never learned, or every Python app
+/// would count as the first one seen.
+fn generic(exe: &str) -> bool {
+    let base = exe.rsplit('/').next().unwrap_or(exe);
+    let stem = base.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+    ["sh", "bash", "dash", "zsh", "fish", "env", "python", "perl", "ruby", "node", "java", "gjs", "bwrap", "xdg-dbus-proxy", "wine", "wine64", "wineserver"]
+        .contains(&stem)
+        || base.starts_with("python")
+        || base.starts_with("flatpak")
+        || base.starts_with("systemd")
+}
+
+/// The Flatpak app a process belongs to, from the sandbox's own .flatpak-info (the child
+/// can't change it without leaving the sandbox).
+fn flatpak_id(pid: i32) -> Option<String> {
+    let info = fs::read_to_string(format!("/proc/{pid}/root/.flatpak-info")).ok()?;
+    let mut in_app = false;
+    for line in info.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            in_app = line == "[Application]";
+        } else if in_app && let Some(name) = line.strip_prefix("name=") {
+            return Some(name.trim().to_string());
+        }
+    }
+    None
+}
+
+fn ppid(pid: i32) -> Option<i32> {
+    let status = fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+    status.lines().find_map(|l| l.strip_prefix("PPid:")).and_then(|v| v.trim().parse().ok())
+}
+
+fn exe(pid: i32) -> Option<String> {
+    fs::read_link(format!("/proc/{pid}/exe")).ok().map(|p| p.to_string_lossy().into_owned())
+}
+
+/// Running apps of `uid` (app ID -> what to close) and newly learned (app, exe) pairs.
+/// Walks every cgroup of the user, sessions included, so a program launched from a
+/// terminal or under a made-up unit name is still found: by its Flatpak ID, or by an exe
+/// learned from its real app unit. Empty cgroups (unit exiting) are skipped.
+/// ponytail: rescanned every tick; inotify on the tree if 15 s ever feels slow. A copy of
+/// a program to another path is a new exe; match by content hash if that turns up.
+pub fn running(uid: u32, learned: &Learned) -> (Running, Vec<(String, String)>) {
+    let user = PathBuf::from(format!("/sys/fs/cgroup/user.slice/user-{uid}.slice"));
+    let app_slice = user.join(format!("user@{uid}.service/app.slice"));
+    let mut out = Running::new();
+    let mut new = Vec::new();
+    let mut stack = vec![user];
     while let Some(dir) = stack.pop() {
         let Ok(entries) = fs::read_dir(&dir) else { continue };
         for e in entries.flatten() {
             let path = e.path();
-            if !path.is_dir() {
-                continue;
+            if path.is_dir() {
+                stack.push(path);
             }
-            let name = e.file_name().to_string_lossy().into_owned();
-            if name.ends_with(".slice") {
-                stack.push(path); // e.g. app-dbus\x2d...slice around D-Bus activated apps
-            } else if let Some(id) = app_id(&name) {
-                if fs::read_to_string(path.join("cgroup.procs")).is_ok_and(|p| !p.trim().is_empty()) {
-                    out.entry(id).or_default().push(path);
+        }
+        let Ok(procs) = fs::read_to_string(dir.join("cgroup.procs")) else { continue };
+        let pids: Vec<i32> = procs.lines().filter_map(|l| l.parse().ok()).collect();
+        if pids.is_empty() {
+            continue;
+        }
+        let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let unit = dir.starts_with(&app_slice).then(|| app_id(&name)).flatten();
+        if let Some(id) = &unit {
+            out.entry(id.clone()).or_default().push(Target::Cgroup(dir.clone()));
+        }
+        for &pid in &pids {
+            let fp = flatpak_id(pid);
+            let exe = exe(pid);
+            // Learn only from the unit's own top process: a terminal's unit also holds
+            // whatever was started in it, which isn't the terminal.
+            let top = ppid(pid).is_none_or(|pp| !pids.contains(&pp));
+            if let (true, Some(id), None, Some(exe)) = (top, &unit, &fp, &exe)
+                && !generic(exe)
+                && !learned.get(exe).is_some_and(|ids| ids.contains(id))
+            {
+                new.push((id.clone(), exe.clone()));
+            }
+            let mut ids: HashSet<&String> = exe.as_ref().and_then(|e| learned.get(e)).into_iter().flatten().collect();
+            ids.extend(fp.as_ref());
+            for id in ids {
+                if Some(id) != unit.as_ref() {
+                    out.entry(id.clone()).or_default().push(Target::Pid(pid));
                 }
             }
         }
     }
-    out
+    new.sort();
+    new.dedup();
+    (out, new)
 }
 
-/// SIGTERM every process in the cgroup (polite close).
-pub fn term(cg: &PathBuf) {
-    if let Ok(procs) = fs::read_to_string(cg.join("cgroup.procs")) {
-        for pid in procs.lines().filter_map(|l| l.parse::<i32>().ok()) {
-            // SAFETY: plain syscall; an exited PID just returns ESRCH.
-            unsafe { libc::kill(pid, libc::SIGTERM) };
-        }
+/// SIGTERM (polite close): every process in the cgroup, or the one process.
+pub fn term(t: &Target) {
+    let pids = match t {
+        Target::Cgroup(cg) => fs::read_to_string(cg.join("cgroup.procs")).unwrap_or_default().lines().filter_map(|l| l.parse().ok()).collect(),
+        Target::Pid(pid) => vec![*pid],
+    };
+    for pid in pids {
+        // SAFETY: plain syscall; an exited PID just returns ESRCH.
+        unsafe { libc::kill(pid, libc::SIGTERM) };
     }
 }
 
-/// SIGKILL the whole cgroup, including children forked meanwhile (cgroup v2, kernel 5.14+).
-pub fn kill(cg: &PathBuf) {
+/// SIGKILL: the whole cgroup, including children forked meanwhile (cgroup v2, kernel
+/// 5.14+), or the one process.
+pub fn kill(t: &Target) {
+    match t {
+        Target::Cgroup(cg) => kill_cgroup(cg),
+        // SAFETY: plain syscall; an exited PID just returns ESRCH.
+        Target::Pid(pid) => unsafe {
+            libc::kill(*pid, libc::SIGKILL);
+        },
+    }
+}
+
+pub fn kill_cgroup(cg: &Path) {
     let _ = fs::write(cg.join("cgroup.kill"), "1");
 }
 
 #[cfg(test)]
 mod tests {
     use super::app_id;
+
+    #[test]
+    fn generic_programs_are_not_learned() {
+        for e in ["/usr/bin/python3.12", "/usr/bin/bash", "/bin/sh", "/usr/bin/node", "/usr/bin/flatpak-spawn", "/usr/lib/jvm/bin/java"] {
+            assert!(super::generic(e), "{e}");
+        }
+        for e in ["/usr/lib/firefox/firefox", "/usr/bin/konsole", "/opt/minecraft-launcher/minecraft-launcher"] {
+            assert!(!super::generic(e), "{e}");
+        }
+    }
+
+    #[test]
+    fn finds_own_processes_by_exe() {
+        // This test process isn't in an app unit, but once its exe is learned as an app it
+        // counts as that app, wherever it runs.
+        let me = std::process::id() as i32;
+        let exe = super::exe(me).unwrap();
+        let uid = unsafe { libc::getuid() };
+        let learned = super::Learned::from([(exe, ["org.example.Game".to_string()].into())]);
+        let (found, _) = super::running(uid, &learned);
+        // Only where the cgroup tree is readable and we're inside user-<uid>.slice (not CI containers).
+        if std::path::Path::new(&format!("/sys/fs/cgroup/user.slice/user-{uid}.slice")).exists() {
+            assert!(found.get("org.example.Game").is_some_and(|t| t.contains(&super::Target::Pid(me))));
+        }
+    }
 
     #[test]
     fn names() {
