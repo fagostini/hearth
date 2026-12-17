@@ -52,6 +52,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   WebRule dco_decode_box_autoadd_web_rule(dynamic raw);
 
   @protected
+  Cached dco_decode_cached(dynamic raw);
+
+  @protected
   ChildHistory dco_decode_child_history(dynamic raw);
 
   @protected
@@ -155,6 +158,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   WebRule sse_decode_box_autoadd_web_rule(SseDeserializer deserializer);
+
+  @protected
+  Cached sse_decode_cached(SseDeserializer deserializer);
 
   @protected
   ChildHistory sse_decode_child_history(SseDeserializer deserializer);
@@ -263,6 +269,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_box_autoadd_web_rule(WebRule self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_cached(Cached self, SseSerializer serializer);
 
   @protected
   void sse_encode_child_history(ChildHistory self, SseSerializer serializer);

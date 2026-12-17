@@ -27,12 +27,12 @@ struct State {
 /// Key that encrypts the state file.
 pub type StateKey = [u8; 32];
 
-fn decode(bytes: &[u8], key: Option<&StateKey>) -> Result<State> {
+fn decode<T: DeserializeOwned>(bytes: &[u8], key: Option<&StateKey>) -> Result<T> {
     use chacha20poly1305::{aead::{Aead, KeyInit}, XChaCha20Poly1305, XNonce};
     // Plain JSON: written by a command-line tool, or by an app version before
     // encryption (the next save encrypts it). Tried only after decryption fails: a
     // random nonce starts with '{' once in 256 saves.
-    let plain_json = || -> Result<State> { Ok(serde_json::from_slice(bytes)?) };
+    let plain_json = || -> Result<T> { Ok(serde_json::from_slice(bytes)?) };
     let Some(key) = key else { return plain_json() };
     let opened = (bytes.len() > 24).then(|| bytes.split_at(24)).and_then(|(nonce, data)| {
         XChaCha20Poly1305::new(key.into()).decrypt(&XNonce::from(<[u8; 24]>::try_from(nonce).ok()?), data).ok()
@@ -44,7 +44,7 @@ fn decode(bytes: &[u8], key: Option<&StateKey>) -> Result<State> {
     }
 }
 
-fn encode(st: &State, key: Option<&StateKey>) -> Result<Vec<u8>> {
+fn encode<T: Serialize>(st: &T, key: Option<&StateKey>) -> Result<Vec<u8>> {
     use chacha20poly1305::{aead::{Aead, KeyInit}, XChaCha20Poly1305, XNonce};
     let json = serde_json::to_vec_pretty(st)?;
     let Some(key) = key else { return Ok(json) };
@@ -56,8 +56,19 @@ fn encode(st: &State, key: Option<&StateKey>) -> Result<Vec<u8>> {
     Ok([nonce.as_slice(), &data].concat())
 }
 
+/// Any other small file the app keeps beside the pairing (e.g. the last status), encrypted
+/// with the same key.
+pub fn save_file<T: Serialize>(path: &Path, key: Option<&StateKey>, value: &T) -> Result<()> {
+    crate::replace_file(path, &encode(value, key)?)?;
+    Ok(())
+}
+
+pub fn load_file<T: DeserializeOwned>(path: &Path, key: Option<&StateKey>) -> Result<T> {
+    decode(&std::fs::read(path)?, key)
+}
+
 fn load(path: &Path, key: Option<&StateKey>) -> Result<(State, Identity)> {
-    let st = decode(&std::fs::read(path).context("not paired")?, key)?;
+    let st: State = decode(&std::fs::read(path).context("not paired")?, key)?;
     let key: [u8; 32] = B64.decode(&st.key)?.try_into().map_err(|_| anyhow::anyhow!("bad key"))?;
     Ok((st, Identity::from_bytes(key)))
 }
@@ -238,14 +249,14 @@ mod tests {
         let key = [7u8; 32];
         let sealed = encode(&st, Some(&key)).unwrap();
         assert!(!String::from_utf8_lossy(&sealed).contains("https://r"));
-        assert_eq!(decode(&sealed, Some(&key)).unwrap().pc.sent, 3);
-        assert!(decode(&sealed, Some(&[8u8; 32])).is_err());
-        assert!(decode(&sealed, None).is_err());
+        assert_eq!(decode::<State>(&sealed, Some(&key)).unwrap().pc.sent, 3);
+        assert!(decode::<State>(&sealed, Some(&[8u8; 32])).is_err());
+        assert!(decode::<State>(&sealed, None).is_err());
         // An old plain file still opens, with or without a key.
         let plain = encode(&st, None).unwrap();
-        assert_eq!(decode(&plain, Some(&key)).unwrap().topic, "t");
+        assert_eq!(decode::<State>(&plain, Some(&key)).unwrap().topic, "t");
         // The random nonce sometimes starts with '{'; that must not look like plain JSON.
         let brace = std::iter::repeat_with(|| encode(&st, Some(&key)).unwrap()).find(|b| b[0] == b'{').unwrap();
-        assert_eq!(decode(&brace, Some(&key)).unwrap().pc.received, 4);
+        assert_eq!(decode::<State>(&brace, Some(&key)).unwrap().pc.received, 4);
     }
 }

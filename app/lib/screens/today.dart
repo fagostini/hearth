@@ -19,6 +19,12 @@ import '../src/rust/api.dart' as rust;
 
 String _hm(DateTime t) => '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
 
+/// "18:42", or "16/12 18:42" when not today (a cached status from an earlier day).
+String _seen(DateTime t) {
+  final n = DateTime.now();
+  return t.year == n.year && t.month == n.month && t.day == n.day ? _hm(t) : '${t.day}/${t.month} ${_hm(t)}';
+}
+
 String _today() {
   const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
   const months = [
@@ -63,7 +69,7 @@ class TodayScreen extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(20, 24, 20, 24),
       children: [
         Header(
-          over: demo ? 'Sunday 22 November · 17:46' : (stale == null ? _today() : 'Last update ${_hm(stale)}'),
+          over: demo ? 'Sunday 22 November · 17:46' : (stale == null ? _today() : 'Last update ${_seen(stale)}'),
           title: 'Today',
           trailing: Material(
             color: C.surface,

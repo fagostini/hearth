@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'api.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `key`, `to_msg`
+// These functions are ignored because they are not marked as `pub`: `cache_path`, `key`, `remember`, `to_msg`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `from`, `from`
 
 bool isPaired({required String statePath, required List<int> stateKey}) =>
@@ -78,7 +78,12 @@ Future<void> answer({
   minutes: minutes,
 );
 
-/// Stream of messages from the PC. Runs until the Dart side stops listening.
+Future<Cached> cached({required String statePath, required List<int> stateKey}) =>
+    RustLib.instance.api.crateApiCached(statePath: statePath, stateKey: stateKey);
+
+/// Forget it (after pairing with a possibly different PC).
+Future<void> forgetCache({required String statePath}) => RustLib.instance.api.crateApiForgetCache(statePath: statePath);
+
 Stream<Msg> listen({required String statePath, required List<int> stateKey}) =>
     RustLib.instance.api.crateApiListen(statePath: statePath, stateKey: stateKey);
 
@@ -148,6 +153,22 @@ class AuditItem {
           kind == other.kind &&
           user == other.user &&
           n == other.n;
+}
+
+/// What `remember` kept: when the last status came (unix seconds, 0 = never) and the messages.
+class Cached {
+  final PlatformInt64 at;
+  final List<Msg> msgs;
+
+  const Cached({required this.at, required this.msgs});
+
+  @override
+  int get hashCode => at.hashCode ^ msgs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Cached && runtimeType == other.runtimeType && at == other.at && msgs == other.msgs;
 }
 
 class ChildHistory {

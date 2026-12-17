@@ -17,7 +17,7 @@ pub const CATEGORIES: &[&str] = &["adult", "gambling", "social", "malware"];
 
 // ---------- messages ----------
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 pub struct ChildStatus {
     pub user: String,
     /// Seconds used today and left today (-1 = no limit).

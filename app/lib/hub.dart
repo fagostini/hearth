@@ -52,6 +52,7 @@ class Hub extends ChangeNotifier {
     // No key is made here: a push can start a hidden engine alongside the app, and two
     // engines each making one would race (the pairing used one, storage kept the other).
     final hub = Hub('${dir.path}/pairing.bin', key == null ? Uint8List(0) : base64Decode(key));
+    await hub._loadCache();
     // Listen to the relay only while on screen. A push to a closed app starts a hidden
     // engine in the same process; if it listened too, it would take each message first
     // and the visible app would drop it as already seen (they share the replay record).
@@ -196,6 +197,22 @@ class Hub extends ChangeNotifier {
     }
   }
 
+  /// Show the PC's last known state at once (and its age, via [staleSince]) instead of an
+  /// empty screen until the PC answers, or forever while it's off.
+  Future<void> _loadCache() async {
+    if (!paired) return;
+    try {
+      final c = await rust.cached(statePath: statePath, stateKey: stateKey);
+      for (final m in c.msgs) {
+        _on(m);
+      }
+      if (c.at > 0) _statusAt = DateTime.fromMillisecondsSinceEpoch(c.at * 1000);
+      notifyListeners();
+    } catch (e) {
+      debugPrint('hearth: no cached state: $e');
+    }
+  }
+
   DateTime _asked = DateTime.now();
   DateTime _statusAt = DateTime.fromMillisecondsSinceEpoch(0);
 
@@ -311,6 +328,7 @@ class Hub extends ChangeNotifier {
     }
     await rust.pair(statePath: statePath, stateKey: stateKey, qr: code, phoneName: phoneName);
     // Possibly a different PC: nothing from the old one may linger.
+    rust.forgetCache(statePath: statePath);
     children = null;
     rules.clear();
     history.clear();

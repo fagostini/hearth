@@ -210,15 +210,64 @@ pub fn answer(state_path: String, state_key: Vec<u8>, id: String, approve: bool,
 }
 
 /// Stream of messages from the PC. Runs until the Dart side stops listening.
+/// The PC's last status, rules, week and hello, kept (encrypted like the pairing) so the
+/// app shows them, with their age, while the PC can't be reached.
+fn cache_path(state_path: &str) -> String {
+    format!("{state_path}.cache")
+}
+
+fn remember(state_path: &str, k: &client::StateKey, body: &Body) {
+    let slot = match body {
+        Body::Status { .. } => "status",
+        Body::Rules { .. } => "rules",
+        Body::History { .. } => "history",
+        Body::Hello { .. } => "hello",
+        _ => return,
+    };
+    let path = cache_path(state_path);
+    let mut c: serde_json::Map<String, serde_json::Value> = client::load_file(Path::new(&path), Some(k)).unwrap_or_default();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    if slot == "status" {
+        c.insert("at".into(), now.into());
+    }
+    c.insert(slot.into(), serde_json::to_value(body).unwrap_or_default());
+    let _ = client::save_file(Path::new(&path), Some(k), &c);
+}
+
+/// What `remember` kept: when the last status came (unix seconds, 0 = never) and the messages.
+pub struct Cached {
+    pub at: i64,
+    pub msgs: Vec<Msg>,
+}
+
+pub fn cached(state_path: String, state_key: Vec<u8>) -> anyhow::Result<Cached> {
+    let c: serde_json::Map<String, serde_json::Value> = client::load_file(Path::new(&cache_path(&state_path)), Some(&key(&state_key)?)).unwrap_or_default();
+    let msgs = ["hello", "rules", "history", "status"]
+        .iter()
+        .filter_map(|s| c.get(*s).cloned())
+        .filter_map(|v| serde_json::from_value::<Body>(v).ok())
+        .filter_map(to_msg)
+        .collect();
+    Ok(Cached { at: c.get("at").and_then(|v| v.as_i64()).unwrap_or(0), msgs })
+}
+
+/// Forget it (after pairing with a possibly different PC).
+pub fn forget_cache(state_path: String) {
+    let _ = std::fs::remove_file(cache_path(&state_path));
+}
+
 pub fn listen(state_path: String, state_key: Vec<u8>, sink: StreamSink<Msg>) -> anyhow::Result<()> {
     let sink = &sink;
     let k = key(&state_key)?;
     client::listen(
         Path::new(&state_path),
         Some(&k),
-        |body| match to_msg(body) {
-            Some(msg) => sink.add(msg).is_ok(), // false once Dart has cancelled the stream
-            None => true,
+        |body| {
+            remember(&state_path, &k, &body);
+            match to_msg(body) {
+                Some(msg) => sink.add(msg).is_ok(), // false once Dart has cancelled the stream
+                None => true,
+            }
         },
         |link| {
             let _ = sink.add(match link {
@@ -276,4 +325,29 @@ pub fn open_push(state_path: String, state_key: Vec<u8>, payload: Vec<u8>) -> an
 pub fn poll(state_path: String, state_key: Vec<u8>) -> anyhow::Result<Vec<Msg>> {
     let bodies = client::poll(Path::new(&state_path), Some(&key(&state_key)?))?;
     Ok(bodies.into_iter().filter_map(to_msg).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cache_keeps_the_last_status_encrypted() {
+        let dir = std::env::temp_dir().join(format!("hearth-cache-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let state = dir.join("pairing.bin").to_string_lossy().into_owned();
+        let k = [7u8; 32];
+        let status = |used| Body::Status { children: vec![hearth_core::ChildStatus { user: "mia".into(), used_s: used, ..Default::default() }] };
+        remember(&state, &k, &status(60));
+        remember(&state, &k, &status(120));
+        remember(&state, &k, &Body::GetStatus); // not kept
+        let c = cached(state.clone(), k.to_vec()).unwrap();
+        assert!(c.at > 0);
+        assert!(matches!(&c.msgs[..], [Msg::Status { children }] if children[0].used_s == 120));
+        assert!(!std::fs::read(cache_path(&state)).unwrap().windows(3).any(|w| w == b"mia"), "encrypted");
+        assert!(cached(state.clone(), [8u8; 32].to_vec()).unwrap().msgs.is_empty(), "wrong key: nothing");
+        forget_cache(state.clone());
+        assert!(cached(state, k.to_vec()).unwrap().msgs.is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }
