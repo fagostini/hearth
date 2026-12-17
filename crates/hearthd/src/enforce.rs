@@ -47,6 +47,44 @@ impl State {
     }
 }
 
+/// Desktops that start each app in its own systemd unit (app-….scope/.service), so an app
+/// can be closed without touching the desktop itself.
+/// ponytail: name list; add desktops as they're confirmed.
+fn app_units(desktop: &str) -> bool {
+    ["gnome", "ubuntu", "pop", "kde", "plasma"].iter().any(|d| desktop.contains(d))
+}
+
+/// Time used up, but keep the always-allowed apps open instead of locking? Not at bedtime or
+/// under a parent's lock, not logged out, and only on desktops listed in [app_units].
+fn allowed_only(over_limit: bool, outside_hours: bool, parent_lock: bool, has_allowed: bool, desktops: &[&str]) -> bool {
+    over_limit && !outside_hours && !parent_lock && has_allowed && !desktops.is_empty() && desktops.iter().all(|d| app_units(d))
+}
+
+/// SIGTERM each target, SIGKILL what's still there FORCE_AFTER later.
+fn close(closing: &mut HashMap<apps::Target, Instant>, now: Instant, user: &str, app: &str, targets: Vec<apps::Target>, why: &str) {
+    for cg in targets {
+        match closing.get(&cg) {
+            None => {
+                info!(user, app, why, "closing");
+                apps::term(&cg);
+                closing.insert(cg, now);
+            }
+            // Far past the kill time: a new instance reusing the cgroup path
+            // (D-Bus activated .service), so it gets a SIGTERM first too.
+            Some(t) if now - *t >= FORCE_AFTER + 2 * TICK => {
+                info!(user, app, why, "closing");
+                apps::term(&cg);
+                closing.insert(cg, now);
+            }
+            Some(t) if now - *t >= FORCE_AFTER => {
+                warn!(user, app, "app still open, killing");
+                apps::kill(&cg);
+            }
+            Some(_) => {}
+        }
+    }
+}
+
 impl Daemon {
     pub async fn tick(&mut self) {
         let st = &mut self.enf;
@@ -110,9 +148,28 @@ impl Daemon {
                 c.used += delta;
             }
 
+            let today = &c.days[wall.weekday().num_days_from_monday() as usize];
+            let limit = Duration::from_secs(today.minutes * 60) + c.bonus;
+            let over_limit = c.used >= limit;
+            let outside_hours = outside(today.window, wall.time());
+            let over = over_limit || outside_hours || c.parent_lock;
+            c.over_hours = over && !over_limit && !c.parent_lock;
+            // Daily time used up and the child has always-allowed apps: close every other app
+            // instead of locking. Bedtime and a parent's lock still lock. Only on desktops that
+            // start each app in its own unit, where apps can be told apart from the desktop.
+            // ponytail: a program in no app unit and never learned stays open; rare there.
+            let allowed = c.rules.allowed.as_deref().unwrap_or_default();
+            let desktops: Vec<&str> = mine.iter().map(|s| s.desktop.as_str()).collect();
+            let only_allowed = allowed_only(over_limit, outside_hours, c.parent_lock, !allowed.is_empty(), &desktops);
+            if only_allowed && !c.only_allowed {
+                info!(user = c.user, "daily limit: closing all but the always-allowed apps");
+                c.answer = (c.answer.0 + 1, "Time's up. Only your always-allowed apps stay open.".into());
+            }
+            c.only_allowed = only_allowed;
+
             // Per-app "time open": only limited apps are tracked. An app with two
             // units (e.g. Flatpak + launcher scope) counts once.
-            if !c.app_limits.is_empty() {
+            if !c.app_limits.is_empty() || only_allowed {
                 let (running, new) = apps::running(c.uid, &self.learned);
                 for (app, exe) in new {
                     if let Err(e) = self.store.learn(&app, &exe) {
@@ -120,51 +177,44 @@ impl Daemon {
                     }
                     self.learned.entry(exe).or_default().insert(app);
                 }
+                // A process that also runs as an allowed app (a shared program) stays.
+                let keep: HashSet<apps::Target> =
+                    running.iter().filter(|(a, _)| only_allowed && allowed.contains(a)).flat_map(|(_, t)| t.iter().cloned()).collect();
                 for (app, targets) in running {
+                    if only_allowed && !allowed.contains(&app) {
+                        let targets = targets.into_iter().filter(|t| !keep.contains(t)).collect();
+                        close(&mut st.closing, now, &c.user, &app, targets, "not always-allowed");
+                        continue;
+                    }
                     let Some(limit) = c.app_limits.get(&app) else { continue };
                     let used = c.app_used.entry(app.clone()).or_default();
                     if counting {
                         *used += delta;
                     }
-                    if *used < *limit {
-                        continue;
-                    }
-                    for cg in targets {
-                        match st.closing.get(&cg) {
-                            None => {
-                                info!(user = c.user, app, "app limit reached, closing");
-                                apps::term(&cg);
-                                st.closing.insert(cg, now);
-                            }
-                            // Far past the kill time: a new instance reusing the cgroup path
-                            // (D-Bus activated .service), so it gets a SIGTERM first too.
-                            Some(t) if now - *t >= FORCE_AFTER + 2 * TICK => {
-                                info!(user = c.user, app, "app limit reached, closing");
-                                apps::term(&cg);
-                                st.closing.insert(cg, now);
-                            }
-                            Some(t) if now - *t >= FORCE_AFTER => {
-                                warn!(user = c.user, app, "app still open, killing");
-                                apps::kill(&cg);
-                            }
-                            Some(_) => {}
-                        }
+                    if *used >= *limit {
+                        close(&mut st.closing, now, &c.user, &app, targets, "app limit reached");
                     }
                 }
             }
-            let today = &c.days[wall.weekday().num_days_from_monday() as usize];
-            let limit = Duration::from_secs(today.minutes * 60) + c.bonus;
-            let over_limit = c.used >= limit;
-            let over = over_limit || outside(today.window, wall.time()) || c.parent_lock;
-            c.over_hours = over && !over_limit && !c.parent_lock;
             if !over {
                 c.over_since = None; // back inside the window, or a new day reset `used`
             } else if c.over_since.is_none() && !mine.is_empty() {
                 // Kept across logouts, so logging in again doesn't restart the grace period.
-                let reason = if c.parent_lock { "locked by a parent" } else if over_limit { "daily limit" } else { "outside allowed hours" };
+                let reason = if c.parent_lock {
+                    "locked by a parent"
+                } else if only_allowed {
+                    "daily limit, always-allowed apps only"
+                } else if over_limit {
+                    "daily limit"
+                } else {
+                    "outside allowed hours"
+                };
                 info!(user = c.user, reason, "enforcing");
                 c.over_since = Some(now);
                 reached.push(c.user.clone());
+            }
+            if only_allowed {
+                c.over_since = Some(now); // no lock now; a later one (bedtime) gets its full grace
             }
             let left = remaining(limit, c.used, today.window, wall.time());
             let state = if over { "over" } else { "ok" };
@@ -184,7 +234,7 @@ impl Daemon {
                     apps::kill_cgroup(&slice);
                 }
             }
-            for s in mine {
+            for s in mine.into_iter().filter(|_| !only_allowed) {
                 let res = match action(c.over_since.map(|t| now - t), self.grace, s.locked) {
                     Action::Nothing => continue,
                     Action::Lock => self.mgr.lock_session(&s.id).await,
@@ -227,5 +277,21 @@ impl Daemon {
             st.closing.retain(|t, _| t.alive());
             st.last_save = now;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn allowed_apps_only_replace_the_daily_limit_lock() {
+        use super::allowed_only as a;
+        assert!(a(true, false, false, true, &["gnome"]));
+        assert!(a(true, false, false, true, &["kde", "ubuntu:gnome"]));
+        assert!(!a(false, false, false, true, &["gnome"]), "time left");
+        assert!(!a(true, true, false, true, &["gnome"]), "bedtime locks");
+        assert!(!a(true, false, true, true, &["gnome"]), "a parent's lock locks");
+        assert!(!a(true, false, false, false, &["gnome"]), "no allowed apps");
+        assert!(!a(true, false, false, true, &[]), "logged out");
+        assert!(!a(true, false, false, true, &["gnome", "xfce"]), "a desktop without app units");
     }
 }

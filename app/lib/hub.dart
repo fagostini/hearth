@@ -377,6 +377,8 @@ class Hub extends ChangeNotifier {
       pill: over
           ? (parent
                 ? 'Locked by a parent'
+                : k?.allowed == true
+                ? 'Allowed apps only'
                 : k?.hours == true
                 ? 'Outside allowed hours'
                 : (k == null ? 'Locked' : 'Limit reached'))

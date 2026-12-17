@@ -110,6 +110,7 @@ impl ChildRule {
             weekend_window: win(d[5].window),
             apps,
             web: self.web.as_ref().map(|w| hearth_core::WebRule { safesearch: w.safesearch, block: w.block.clone() }),
+            allowed: None, // set from the phone
         })
     }
 }

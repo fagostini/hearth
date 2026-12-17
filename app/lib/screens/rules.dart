@@ -18,6 +18,7 @@ rust.Rules _copy(
   String? Function()? weekendWindow,
   List<rust.AppRule>? apps,
   rust.WebRule? Function()? web,
+  List<String>? allowed,
 }) => rust.Rules(
   user: r.user,
   schoolMinutes: school ?? r.schoolMinutes,
@@ -26,7 +27,11 @@ rust.Rules _copy(
   weekendWindow: weekendWindow != null ? weekendWindow() : r.weekendWindow,
   apps: apps ?? r.apps,
   web: web != null ? web() : r.web,
+  allowed: allowed ?? r.allowed,
 );
+
+/// "Always allowed" in the app limit picker (minutes are 0 or more, -1 is "remove").
+const _allowed = -2;
 
 final _demoRules = [
   rust.Rules(
@@ -40,6 +45,7 @@ final _demoRules = [
       rust.AppRule(app: 'org.vinegarhq.Sober', minutes: 0),
     ],
     web: rust.WebRule(safesearch: true, block: ['tiktok.com', 'roblox.com']),
+    allowed: [],
   ),
   rust.Rules(
     user: 'Leo',
@@ -49,6 +55,7 @@ final _demoRules = [
     weekendWindow: null,
     apps: [],
     web: null,
+    allowed: [],
   ),
 ];
 
@@ -179,7 +186,7 @@ class _RulesScreenState extends State<RulesScreen> {
         ]),
         const SizedBox(height: 14),
         _section('Apps', [
-          if (r.apps.isEmpty)
+          if (r.apps.isEmpty && r.allowed.isEmpty)
             Text('No app limits. Time in every app counts toward the daily total.', style: body(14, color: C.muted)),
           for (final (n, a) in r.apps.indexed) ...[
             if (n > 0) const Divider(height: 1, color: Color(0xFFEEEFF5)),
@@ -192,7 +199,22 @@ class _RulesScreenState extends State<RulesScreen> {
                 side: BorderSide.none,
                 shape: const StadiumBorder(),
                 tooltip: 'Change the limit for ${appName(a.app)}',
-                onPressed: () => _appLimit(h, r, a),
+                onPressed: () => _appLimit(h, r, a.app, a.minutes),
+              ),
+            ),
+          ],
+          for (final a in r.allowed) ...[
+            if (r.apps.isNotEmpty || a != r.allowed.first) const Divider(height: 1, color: Color(0xFFEEEFF5)),
+            _row(
+              appName(a),
+              ActionChip(
+                label: const Text('Always allowed'),
+                labelStyle: body(13, weight: 600, color: ink),
+                backgroundColor: Colors.white,
+                side: BorderSide(color: tint, width: 2),
+                shape: const StadiumBorder(),
+                tooltip: 'Change the limit for ${appName(a)}',
+                onPressed: () => _appLimit(h, r, a, _allowed),
               ),
             ),
           ],
@@ -282,8 +304,17 @@ class _RulesScreenState extends State<RulesScreen> {
     );
   }
 
-  Future<void> _appLimit(Hub? h, rust.Rules r, rust.AppRule a) async {
-    const choices = [(30, '30 min a day'), (60, '1 h a day'), (120, '2 h a day'), (0, 'Blocked'), (-1, 'Remove limit')];
+  /// `current`: daily minutes, 0 = blocked, [_allowed] = always allowed.
+  Future<void> _appLimit(Hub? h, rust.Rules r, String app, int current) async {
+    final choices = [
+      (30, '30 min a day'),
+      (60, '1 h a day'),
+      (120, '2 h a day'),
+      (0, 'Blocked'),
+      // An older PC ignores the list, so it isn't offered there.
+      if (h == null || h.pcProto >= 4) (_allowed, 'Always allowed: stays open when time is up'),
+      (-1, 'Remove limit'),
+    ];
     final pick = await showModalBottomSheet<int>(
       context: context,
       builder: (ctx) => SafeArea(
@@ -292,21 +323,27 @@ class _RulesScreenState extends State<RulesScreen> {
           children: [
             Padding(
               padding: const EdgeInsets.all(16),
-              child: Text(appName(a.app), style: display(20, weight: 700)),
+              child: Text(appName(app), style: display(20, weight: 700)),
             ),
             for (final (m, label) in choices)
-              ListTile(title: Text(label), selected: m == a.minutes, onTap: () => Navigator.of(ctx).pop(m)),
+              ListTile(title: Text(label), selected: m == current, onTap: () => Navigator.of(ctx).pop(m)),
           ],
         ),
       ),
     );
-    if (pick == null) return;
+    if (pick == null || pick == current) return;
     final apps = [
       for (final x in r.apps)
-        if (x.app != a.app) x else if (pick >= 0) rust.AppRule(app: x.app, minutes: pick),
+        if (x.app != app) x,
+      if (pick >= 0) rust.AppRule(app: app, minutes: pick),
     ];
-    _edit(h, _copy(r, apps: apps));
-    if (pick < 0) _undo('Limit on ${appName(a.app)} removed', () => _edit(h, r));
+    final allowed = [
+      for (final x in r.allowed)
+        if (x != app) x,
+      if (pick == _allowed) app,
+    ];
+    _edit(h, _copy(r, apps: apps, allowed: allowed));
+    if (pick == -1) _undo('Limit on ${appName(app)} removed', () => _edit(h, r));
   }
 
   /// Snackbar with Undo for changes that take something away.
@@ -354,7 +391,7 @@ class _RulesScreenState extends State<RulesScreen> {
   /// ponytail: typed desktop app ID; a list of the PC's installed apps would be friendlier.
   Future<void> _addApp(Hub? h, rust.Rules r) async {
     final id = (await _ask('Add an app', 'App ID on the PC', 'org.mozilla.firefox'))?.trim();
-    if (id == null || id.isEmpty || r.apps.any((a) => a.app == id)) return;
+    if (id == null || id.isEmpty || r.apps.any((a) => a.app == id) || r.allowed.contains(id)) return;
     _edit(
       h,
       _copy(

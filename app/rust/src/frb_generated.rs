@@ -733,6 +733,7 @@ impl SseDecode for crate::api::Kid {
         let mut var_over = <bool>::sse_decode(deserializer);
         let mut var_hours = <bool>::sse_decode(deserializer);
         let mut var_parent = <bool>::sse_decode(deserializer);
+        let mut var_allowed = <bool>::sse_decode(deserializer);
         return crate::api::Kid {
             user: var_user,
             used_s: var_usedS,
@@ -740,6 +741,7 @@ impl SseDecode for crate::api::Kid {
             over: var_over,
             hours: var_hours,
             parent: var_parent,
+            allowed: var_allowed,
         };
     }
 }
@@ -966,6 +968,7 @@ impl SseDecode for crate::api::Rules {
         let mut var_weekendWindow = <Option<String>>::sse_decode(deserializer);
         let mut var_apps = <Vec<crate::api::AppRule>>::sse_decode(deserializer);
         let mut var_web = <Option<crate::api::WebRule>>::sse_decode(deserializer);
+        let mut var_allowed = <Vec<String>>::sse_decode(deserializer);
         return crate::api::Rules {
             user: var_user,
             school_minutes: var_schoolMinutes,
@@ -974,6 +977,7 @@ impl SseDecode for crate::api::Rules {
             weekend_window: var_weekendWindow,
             apps: var_apps,
             web: var_web,
+            allowed: var_allowed,
         };
     }
 }
@@ -1142,6 +1146,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::Kid {
             self.over.into_into_dart().into_dart(),
             self.hours.into_into_dart().into_dart(),
             self.parent.into_into_dart().into_dart(),
+            self.allowed.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -1221,6 +1226,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::Rules {
             self.weekend_window.into_into_dart().into_dart(),
             self.apps.into_into_dart().into_dart(),
             self.web.into_into_dart().into_dart(),
+            self.allowed.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -1327,6 +1333,7 @@ impl SseEncode for crate::api::Kid {
         <bool>::sse_encode(self.over, serializer);
         <bool>::sse_encode(self.hours, serializer);
         <bool>::sse_encode(self.parent, serializer);
+        <bool>::sse_encode(self.allowed, serializer);
     }
 }
 
@@ -1517,6 +1524,7 @@ impl SseEncode for crate::api::Rules {
         <Option<String>>::sse_encode(self.weekend_window, serializer);
         <Vec<crate::api::AppRule>>::sse_encode(self.apps, serializer);
         <Option<crate::api::WebRule>>::sse_encode(self.web, serializer);
+        <Vec<String>>::sse_encode(self.allowed, serializer);
     }
 }
 

@@ -74,10 +74,15 @@ impl Daemon {
                 Ok(h) => r.send(&from, h),
                 Err(e) => warn!(%e, "history query failed"),
             },
-            hearth_core::Body::SetRules { rules } => {
+            hearth_core::Body::SetRules { mut rules } => {
                 let res = match children.iter_mut().find(|c| c.user == rules.user) {
                     None => Err(anyhow::anyhow!("no child called {}", rules.user)),
-                    Some(c) => c.set_rules(rules.clone()).and_then(|()| store.save_rules(&rules)),
+                    Some(c) => {
+                        if rules.allowed.is_none() {
+                            rules.allowed = c.rules.allowed.clone(); // an older app: keep the list
+                        }
+                        c.set_rules(rules.clone()).and_then(|()| store.save_rules(&rules))
+                    }
                 };
                 match res {
                     Ok(()) => {

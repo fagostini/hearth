@@ -32,6 +32,8 @@ pub struct Child {
     pub over_hours: bool,
     /// A parent locked the child for the rest of today (Body::Lock).
     pub parent_lock: bool,
+    /// Time used up, but only other apps are closed: the always-allowed ones stay open.
+    pub only_allowed: bool,
 }
 
 impl Child {
@@ -39,6 +41,9 @@ impl Child {
     /// nothing changes.
     pub fn set_rules(&mut self, rules: hearth_core::Rules) -> anyhow::Result<()> {
         self.days = config::days_from(&rules)?;
+        let allowed = rules.allowed.as_deref().unwrap_or_default();
+        anyhow::ensure!(allowed.len() <= 50, "at most 50 always-allowed apps");
+        anyhow::ensure!(allowed.iter().all(|a| !a.is_empty() && a.len() <= 255), "always-allowed app IDs must be 1-255 characters");
         self.app_limits = rules.apps.iter().map(|a| (a.app.clone(), Duration::from_secs(a.minutes as u64 * 60))).collect();
         self.rules = rules;
         Ok(())
@@ -101,6 +106,7 @@ pub fn load(store: &store::Store, day: &str, r: config::ChildRule, uid: u32) -> 
         asked_at: None,
         over_hours: false,
         parent_lock,
+        only_allowed: false,
     };
     c.set_rules(rules).with_context(|| format!("saved rules for {}", c.user))?;
     Ok(c)
@@ -150,6 +156,8 @@ pub fn status_body(children: &[Child], shared: &api::Shared) -> hearth_core::Bod
                     ""
                 } else if c.parent_lock {
                     "parent"
+                } else if c.only_allowed {
+                    "allowed"
                 } else if c.over_hours {
                     "hours"
                 } else {

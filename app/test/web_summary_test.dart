@@ -4,7 +4,7 @@ import 'package:hearth/screens.dart';
 import 'package:hearth/src/rust/api.dart' as rust;
 
 rust.Rules _r(String user, rust.WebRule? web) =>
-    rust.Rules(user: user, schoolMinutes: 60, weekendMinutes: 60, apps: const [], web: web);
+    rust.Rules(user: user, schoolMinutes: 60, weekendMinutes: 60, apps: const [], web: web, allowed: const []);
 
 void main() {
   test('web filtering summary', () {

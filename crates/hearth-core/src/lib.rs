@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 
 /// Message protocol version, sent in `Body::Hello`. 1 = before Hello existed (a peer that
 /// never sends Hello is version 1 and understands none of the variants added since).
-/// 2 = Hello, Module. 3 = Lock, Grant.
-pub const PROTO: u16 = 3;
+/// 2 = Hello, Module. 3 = Lock, Grant. 4 = Rules.allowed.
+pub const PROTO: u16 = 4;
 
 // ---------- messages ----------
 
@@ -22,7 +22,8 @@ pub struct ChildStatus {
     /// "ok" or "over".
     pub state: String,
     /// Why "over": "limit" (daily time used up), "hours" (outside the allowed hours) or
-    /// "parent" (a parent locked it for today). Empty from older PCs.
+    /// "parent" (a parent locked it for today) or "allowed" (time used up, only the
+    /// always-allowed apps stay open). Empty from older PCs.
     #[serde(default)]
     pub reason: String,
 }
@@ -39,6 +40,11 @@ pub struct Rules {
     pub apps: Vec<AppRule>,
     /// None = no web filtering for this child.
     pub web: Option<WebRule>,
+    /// Desktop app IDs that stay open once the daily time is used up: everything else closes
+    /// instead of the screen locking. None from older phones, which don't know the field:
+    /// the PC then keeps what it has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allowed: Option<Vec<String>>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
@@ -147,9 +153,19 @@ mod tests {
             weekend_window: None,
             apps: vec![AppRule { app: "org.kde.konsole".into(), minutes: 0 }],
             web: Some(WebRule { safesearch: true, block: vec!["tiktok.com".into()] }),
+            allowed: Some(vec!["org.kde.gcompris".into()]),
         };
         let wire = Channel::new(&phone, &mut phone_peer).unwrap().seal(Body::SetRules { rules: rules.clone() }, 1).unwrap();
         assert_eq!(Channel::new(&pc, &mut pc_peer).unwrap().open::<Body>(&wire).unwrap(), Body::SetRules { rules });
+    }
+
+    #[test]
+    fn rules_from_an_older_phone_leave_allowed_unset() {
+        let old: Rules = serde_json::from_str(r#"{"user":"mia","school_minutes":60,"weekend_minutes":90,"school_window":null,"weekend_window":null,"apps":[],"web":null}"#).unwrap();
+        assert_eq!(old.allowed, None, "the PC keeps its list");
+        let new = Rules { allowed: Some(vec!["org.kde.gcompris".into()]), ..old };
+        let back: Rules = serde_json::from_str(&serde_json::to_string(&new).unwrap()).unwrap();
+        assert_eq!(back.allowed.as_deref(), Some(&["org.kde.gcompris".to_string()][..]));
     }
 
     #[test]

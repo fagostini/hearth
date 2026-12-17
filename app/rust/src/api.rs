@@ -19,6 +19,8 @@ pub struct Kid {
     pub hours: bool,
     /// Over because a parent locked it for today.
     pub parent: bool,
+    /// Time used up; only the always-allowed apps stay open.
+    pub allowed: bool,
 }
 
 pub struct Rules {
@@ -29,6 +31,8 @@ pub struct Rules {
     pub weekend_window: Option<String>,
     pub apps: Vec<AppRule>,
     pub web: Option<WebRule>,
+    /// Apps that stay open once the daily time is used up (protocol 4).
+    pub allowed: Vec<String>,
 }
 
 pub struct AppRule {
@@ -70,6 +74,7 @@ impl From<hearth_core::Rules> for Rules {
             weekend_window: r.weekend_window,
             apps: r.apps.into_iter().map(|a| AppRule { app: a.app, minutes: a.minutes }).collect(),
             web: r.web.map(|w| WebRule { safesearch: w.safesearch, block: w.block }),
+            allowed: r.allowed.unwrap_or_default(),
         }
     }
 }
@@ -84,6 +89,7 @@ impl From<Rules> for hearth_core::Rules {
             weekend_window: r.weekend_window,
             apps: r.apps.into_iter().map(|a| hearth_core::AppRule { app: a.app, minutes: a.minutes }).collect(),
             web: r.web.map(|w| hearth_core::WebRule { safesearch: w.safesearch, block: w.block }),
+            allowed: Some(r.allowed),
         }
     }
 }
@@ -187,7 +193,7 @@ fn to_msg(body: Body) -> Option<Msg> {
                 Body::Status { children } => Msg::Status {
                     children: children
                         .into_iter()
-                        .map(|c| Kid { over: c.state == "over", hours: c.reason == "hours", parent: c.reason == "parent", user: c.user, used_s: c.used_s, left_s: c.left_s })
+                        .map(|c| Kid { over: c.state == "over", hours: c.reason == "hours", parent: c.reason == "parent", allowed: c.reason == "allowed", user: c.user, used_s: c.used_s, left_s: c.left_s })
                         .collect(),
                 },
                 Body::ExtensionRequest { id, user, minutes, reason } => Msg::Request { id, user, minutes, reason },
