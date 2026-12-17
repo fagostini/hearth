@@ -5,10 +5,10 @@
 //! it in Android Keystore / iOS Keychain); `None` = plain JSON (command-line tools).
 //! Every read-modify-write holds a process-wide lock so a listener and a sender in the
 //! same process never lose each other's counter updates.
-use crate::{Body, Channel, Envelope, Identity, PairOffer, PairRequest, Peer};
+use crate::{Channel, Envelope, Identity, PairOffer, PairRequest, Peer};
 use anyhow::{Context, Result};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
-use serde::{Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::{io::BufRead, path::Path, sync::Mutex, time::Duration};
 
 static LOCK: Mutex<()> = Mutex::new(());
@@ -93,7 +93,7 @@ fn post(url: &str, body: String) -> Result<(), ureq::Error> {
 }
 
 /// Encrypt and send one message to the PC.
-pub fn send(path: &Path, key: Option<&StateKey>, body: Body) -> Result<()> {
+pub fn send<B: Serialize>(path: &Path, key: Option<&StateKey>, body: B) -> Result<()> {
     let _g = LOCK.lock().unwrap();
     let (mut st, me) = load(path, key)?;
     let env = Channel::new(&me, &mut st.pc)?.seal(body, now())?;
@@ -106,7 +106,7 @@ pub fn send(path: &Path, key: Option<&StateKey>, body: Body) -> Result<()> {
 
 /// Open one envelope that arrived by push (the app was woken while closed). Same checks
 /// as the live listener: only from the paired PC, addressed to us, newer than the last.
-pub fn open_push(path: &Path, key: Option<&StateKey>, payload: &[u8]) -> Result<Body> {
+pub fn open_push<B: DeserializeOwned>(path: &Path, key: Option<&StateKey>, payload: &[u8]) -> Result<B> {
     let text = std::str::from_utf8(payload).context("push payload isn't text")?;
     let env: Envelope = serde_json::from_str(text).context("push payload isn't a Hearth message")?;
     let _g = LOCK.lock().unwrap();
@@ -119,7 +119,7 @@ pub fn open_push(path: &Path, key: Option<&StateKey>, payload: &[u8]) -> Result<
 
 /// One line of the relay's JSON stream. Returns the message id and, if the message is
 /// from the PC to us and opens (not tampered or replayed), its body. Records the id.
-fn take(path: &Path, key: Option<&StateKey>, line: &str) -> Result<Option<(String, Option<Body>)>> {
+fn take<B: DeserializeOwned>(path: &Path, key: Option<&StateKey>, line: &str) -> Result<Option<(String, Option<B>)>> {
     let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { return Ok(None) };
     let (Some("message"), Some(id)) = (v["event"].as_str(), v["id"].as_str()) else { return Ok(None) };
     let text = v["message"].as_str().unwrap_or_default();
@@ -139,7 +139,7 @@ fn take(path: &Path, key: Option<&StateKey>, line: &str) -> Result<Option<(Strin
 
 /// Fetch what the PC sent since the last listen or poll, without staying connected
 /// (the hourly background check). The relay keeps messages for 12 hours.
-pub fn poll(path: &Path, key: Option<&StateKey>) -> Result<Vec<Body>> {
+pub fn poll<B: DeserializeOwned>(path: &Path, key: Option<&StateKey>) -> Result<Vec<B>> {
     let (st, _) = load(path, key)?;
     let since = st.since.as_deref().unwrap_or("12h");
     let url = format!("{}/{}/json?poll=1&since={since}", st.relay, st.topic);
@@ -157,7 +157,7 @@ pub fn poll(path: &Path, key: Option<&StateKey>) -> Result<Vec<Body>> {
 /// backoff and resumes from the last message id. `on_link` hears the connection
 /// state: `None` when connected, `Some(reason)` when not. Messages that fail to open
 /// (tampered, replayed) are dropped.
-pub fn listen(path: &Path, key: Option<&StateKey>, mut on_message: impl FnMut(Body) -> bool, mut on_link: impl FnMut(Option<String>)) -> Result<()> {
+pub fn listen<B: DeserializeOwned>(path: &Path, key: Option<&StateKey>, mut on_message: impl FnMut(B) -> bool, mut on_link: impl FnMut(Option<String>)) -> Result<()> {
     let (relay, topic) = {
         let (st, _) = load(path, key)?;
         (st.relay, st.topic)

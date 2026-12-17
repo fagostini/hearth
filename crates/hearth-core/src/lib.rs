@@ -1,5 +1,7 @@
 //! hearth-core: what the PC (hearthd) and the parent's phone app share.
 //! - Message types (`Body`).
+//! - The crypto, pairing and relay client are generic over the message type, so other
+//!   apps (Trimtab) reuse them with their own messages.
 //! - End-to-end encryption between two paired devices (`Channel`): X25519 static keys,
 //!   HKDF-SHA256, XChaCha20-Poly1305 with random nonces, per-sender sequence numbers
 //!   against replay. The relay (ntfy) only ever sees `Envelope`s.
@@ -16,7 +18,7 @@ use chacha20poly1305::{
     XChaCha20Poly1305, XNonce,
 };
 use hmac::{Hmac, Mac};
-use serde::{Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use sha2::Sha256;
 use x25519_dalek::{PublicKey, StaticSecret};
 
@@ -164,11 +166,11 @@ pub struct Envelope {
 }
 
 #[derive(Serialize, Deserialize)]
-struct Sealed {
+struct Sealed<B> {
     seq: u64,
     /// Sender's clock, seconds since the Unix epoch (informational; ordering uses `seq`).
     ts: u64,
-    body: Body,
+    body: B,
 }
 
 // ---------- channel ----------
@@ -239,7 +241,7 @@ impl<'a> Channel<'a> {
         format!("hearth v1|{from}|{to}").into_bytes()
     }
 
-    pub fn seal(&mut self, body: Body, now: u64) -> Result<String> {
+    pub fn seal<B: Serialize>(&mut self, body: B, now: u64) -> Result<String> {
         self.peer.sent += 1;
         let plain = serde_json::to_vec(&Sealed { seq: self.peer.sent, ts: now, body })?;
         let (from, to) = (b64(&self.me.public()), self.peer.public.clone());
@@ -253,7 +255,7 @@ impl<'a> Channel<'a> {
 
     /// Decrypt an envelope from this peer. Rejects anything not from the peer, not to
     /// us, tampered with, or not newer than the last accepted message.
-    pub fn open(&mut self, envelope: &str) -> Result<Body> {
+    pub fn open<B: DeserializeOwned>(&mut self, envelope: &str) -> Result<B> {
         let e: Envelope = serde_json::from_str(envelope).context("not an envelope")?;
         ensure!(e.v == 1, "unknown version {}", e.v);
         ensure!(e.from == self.peer.public && e.to == b64(&self.me.public()), "not for this pairing");
@@ -262,7 +264,7 @@ impl<'a> Channel<'a> {
             .cipher
             .decrypt(&XNonce::from(nonce), Payload { msg: &B64.decode(&e.data)?, aad: &Self::aad(&e.from, &e.to) })
             .map_err(|_| anyhow::anyhow!("authentication failed"))?;
-        let s: Sealed = serde_json::from_slice(&plain)?;
+        let s: Sealed<B> = serde_json::from_slice(&plain)?;
         if s.seq == 0 || !self.peer.accept(s.seq) {
             bail!("replayed or too old message (seq {}, newest {})", s.seq, self.peer.received);
         }
@@ -362,11 +364,11 @@ mod tests {
         let req = Body::ExtensionRequest { id: "r1".into(), user: "alice".into(), minutes: 15, reason: "homework".into() };
         let wire = Channel::new(&pc, &mut pc_peer).unwrap().seal(req.clone(), 1).unwrap();
         assert!(!wire.contains("homework")); // relay can't read it
-        assert_eq!(Channel::new(&phone, &mut phone_peer).unwrap().open(&wire).unwrap(), req);
+        assert_eq!(Channel::new(&phone, &mut phone_peer).unwrap().open::<Body>(&wire).unwrap(), req);
 
         let reply = Body::ExtensionReply { id: "r1".into(), approve: true, minutes: 10 };
         let wire = Channel::new(&phone, &mut phone_peer).unwrap().seal(reply.clone(), 2).unwrap();
-        assert_eq!(Channel::new(&pc, &mut pc_peer).unwrap().open(&wire).unwrap(), reply);
+        assert_eq!(Channel::new(&pc, &mut pc_peer).unwrap().open::<Body>(&wire).unwrap(), reply);
     }
 
     #[test]
@@ -374,25 +376,25 @@ mod tests {
         let (pc, phone, mut pc_peer, mut phone_peer) = paired();
         let wire = Channel::new(&pc, &mut pc_peer).unwrap().seal(Body::GetStatus, 1).unwrap();
         let mut rx = Channel::new(&phone, &mut phone_peer).unwrap();
-        rx.open(&wire).unwrap();
-        assert!(rx.open(&wire).is_err(), "replay accepted");
+        rx.open::<Body>(&wire).unwrap();
+        assert!(rx.open::<Body>(&wire).is_err(), "replay accepted");
 
         let wire2 = Channel::new(&pc, &mut pc_peer).unwrap().seal(Body::GetStatus, 2).unwrap();
         let mut e: Envelope = serde_json::from_str(&wire2).unwrap();
         let mut d = B64.decode(&e.data).unwrap();
         d[0] ^= 1;
         e.data = b64(&d);
-        assert!(Channel::new(&phone, &mut phone_peer).unwrap().open(&serde_json::to_string(&e).unwrap()).is_err());
+        assert!(Channel::new(&phone, &mut phone_peer).unwrap().open::<Body>(&serde_json::to_string(&e).unwrap()).is_err());
 
         // The PC's own message bounced back to it.
         let wire3 = Channel::new(&pc, &mut pc_peer).unwrap().seal(Body::GetStatus, 3).unwrap();
-        assert!(Channel::new(&pc, &mut pc_peer).unwrap().open(&wire3).is_err());
+        assert!(Channel::new(&pc, &mut pc_peer).unwrap().open::<Body>(&wire3).is_err());
 
         // A stranger who knows the PC's public key (it's on the relay) can't write.
         let mut fake_peer = Peer { public: pc_peer.public.clone(), ..phone_peer.clone() };
         let stranger = Identity::generate();
         let forged = Channel::new(&stranger, &mut fake_peer).unwrap().seal(Body::GetStatus, 9).unwrap();
-        assert!(Channel::new(&pc, &mut pc_peer).unwrap().open(&forged).is_err());
+        assert!(Channel::new(&pc, &mut pc_peer).unwrap().open::<Body>(&forged).is_err());
     }
 
     #[test]
@@ -422,7 +424,7 @@ mod tests {
             web: Some(WebRule { safesearch: true, block: vec!["tiktok.com".into()] }),
         };
         let wire = Channel::new(&phone, &mut phone_peer).unwrap().seal(Body::SetRules { rules: rules.clone() }, 1).unwrap();
-        assert_eq!(Channel::new(&pc, &mut pc_peer).unwrap().open(&wire).unwrap(), Body::SetRules { rules });
+        assert_eq!(Channel::new(&pc, &mut pc_peer).unwrap().open::<Body>(&wire).unwrap(), Body::SetRules { rules });
     }
 
     #[test]
