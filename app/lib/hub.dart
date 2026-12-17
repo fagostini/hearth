@@ -10,6 +10,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'model.dart';
+import 'modules.dart';
 import 'src/rust/api.dart' as rust;
 
 /// Live state from the paired PC. Until a phone is paired, or before the first status
@@ -76,6 +77,39 @@ class Hub extends ChangeNotifier {
   /// PC never does). Features newer than protocol 1 check this before sending.
   int pcProto = 1;
   List<String> pcCaps = const [];
+
+  /// Modules the parent turned on (ids), kept in modules.json beside the pairing file.
+  /// Not secret: it only says which features are switched on.
+  late final Set<String> enabledModules = _readModules();
+
+  File get _modulesFile => File('${File(statePath).parent.path}/modules.json');
+
+  Set<String> _readModules() {
+    try {
+      return {for (final id in jsonDecode(_modulesFile.readAsStringSync()) as List) id as String};
+    } catch (_) {
+      return {}; // none yet, or unreadable: all off
+    }
+  }
+
+  /// The PC has it (Hello lists its cap).
+  bool moduleAvailable(HearthModule m) => pcCaps.contains(m.cap);
+
+  /// On: available and turned on. Everything a module shows or sends checks this.
+  bool moduleOn(HearthModule m) => moduleAvailable(m) && enabledModules.contains(m.id);
+
+  void setModule(HearthModule m, bool on) {
+    on ? enabledModules.add(m.id) : enabledModules.remove(m.id);
+    try {
+      _modulesFile.writeAsStringSync(jsonEncode(enabledModules.toList()..sort()));
+    } catch (e) {
+      debugPrint('hearth: modules not saved: $e');
+    }
+    notifyListeners();
+  }
+
+  Future<void> sendModule(HearthModule m, int v, Object? payload) =>
+      rust.sendModule(statePath: statePath, stateKey: stateKey, id: m.id, v: v, payload: jsonEncode(payload));
 
   /// A message from the PC for the parent (e.g. a refused rule change). Shown once.
   String? notice;
@@ -213,6 +247,13 @@ class Hub extends ChangeNotifier {
       case rust.Msg_Hello(:final proto, :final caps):
         pcProto = proto;
         pcCaps = caps;
+      case rust.Msg_Module(:final id, :final v, :final payload):
+        final m = modules.where((m) => m.id == id).firstOrNull;
+        if (m != null && moduleOn(m)) {
+          m.onMessage?.call(this, v, jsonDecode(payload));
+        } else {
+          debugPrint('hearth: message for module $id dropped (unknown or off)');
+        }
       case rust.Msg_Online():
         problem = null;
       case rust.Msg_Problem(:final text):
@@ -242,6 +283,8 @@ class Hub extends ChangeNotifier {
     requests.clear();
     unconfirmed.clear();
     _statusUsers = [];
+    pcProto = 1;
+    pcCaps = const [];
     start();
     notifyListeners();
   }
@@ -316,7 +359,9 @@ class Hub extends ChangeNotifier {
       locked: over,
       note: unlimited ? '${hm(used)} used · no limit' : '${hm(used)} of ${hm(limit)} used',
       // Older PCs don't say why: plain "Locked" then.
-      pill: over ? (k?.hours == true ? 'Outside allowed hours' : (k == null ? 'Locked' : 'Limit reached')) : (unlimited ? 'No limit' : '${hm(limit - used)} left'),
+      pill: over
+          ? (k?.hours == true ? 'Outside allowed hours' : (k == null ? 'Locked' : 'Limit reached'))
+          : (unlimited ? 'No limit' : '${hm(limit - used)} left'),
     );
   }
 

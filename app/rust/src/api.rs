@@ -95,6 +95,8 @@ pub enum Msg {
     Notice { text: String },
     /// The PC's answer to `hello`: its protocol version and the modules it has.
     Hello { proto: u16, caps: Vec<String> },
+    /// A module's message; `payload` is JSON.
+    Module { id: String, v: u16, payload: String },
     /// Connected to the relay again.
     Online,
     /// Can't reach the relay; retrying.
@@ -118,6 +120,12 @@ pub fn pair(state_path: String, state_key: Vec<u8>, qr: String, phone_name: Stri
 /// with its own (`Msg::Hello`); an older PC doesn't answer, which means protocol 1.
 pub fn hello(state_path: String, state_key: Vec<u8>) -> anyhow::Result<()> {
     client::send(Path::new(&state_path), Some(&key(&state_key)?), Body::Hello { proto: hearth_core::PROTO, caps: vec![] })
+}
+
+/// Send a module's message to the PC. `payload` is JSON.
+pub fn send_module(state_path: String, state_key: Vec<u8>, id: String, v: u16, payload: String) -> anyhow::Result<()> {
+    let payload = serde_json::from_str(&payload)?;
+    client::send(Path::new(&state_path), Some(&key(&state_key)?), Body::Module { id, v, payload })
 }
 
 pub fn request_status(state_path: String, state_key: Vec<u8>) -> anyhow::Result<()> {
@@ -183,6 +191,7 @@ fn to_msg(body: Body) -> Option<Msg> {
                 Body::Rules { children } => Msg::Rules { children: children.into_iter().map(Rules::from).collect() },
                 Body::Notice { text } => Msg::Notice { text },
                 Body::Hello { proto, caps } => Msg::Hello { proto, caps },
+                Body::Module { id, v, payload } => Msg::Module { id, v, payload: payload.to_string() },
         _ => return None,
     })
 }

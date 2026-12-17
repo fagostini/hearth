@@ -38,6 +38,21 @@ Future<void> hello({required String statePath, required List<int> stateKey}) =>
       stateKey: stateKey,
     );
 
+/// Send a module's message to the PC. `payload` is JSON.
+Future<void> sendModule({
+  required String statePath,
+  required List<int> stateKey,
+  required String id,
+  required int v,
+  required String payload,
+}) => RustLib.instance.api.crateApiSendModule(
+  statePath: statePath,
+  stateKey: stateKey,
+  id: id,
+  v: v,
+  payload: payload,
+);
+
 Future<void> requestStatus({
   required String statePath,
   required List<int> stateKey,
@@ -272,6 +287,13 @@ sealed class Msg with _$Msg {
   /// The PC's answer to `hello`: its protocol version and the modules it has.
   const factory Msg.hello({required int proto, required List<String> caps}) =
       Msg_Hello;
+
+  /// A module's message; `payload` is JSON.
+  const factory Msg.module({
+    required String id,
+    required int v,
+    required String payload,
+  }) = Msg_Module;
 
   /// Connected to the relay again.
   const factory Msg.online() = Msg_Online;

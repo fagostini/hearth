@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1701144575;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1276231991;
 
 // Section: executor
 
@@ -425,6 +425,51 @@ fn wire__crate__api__request_status_impl(
         },
     )
 }
+fn wire__crate__api__send_module_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "send_module",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_state_path = <String>::sse_decode(&mut deserializer);
+            let api_state_key = <Vec<u8>>::sse_decode(&mut deserializer);
+            let api_id = <String>::sse_decode(&mut deserializer);
+            let api_v = <u16>::sse_decode(&mut deserializer);
+            let api_payload = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || {
+                        let output_ok = crate::api::send_module(
+                            api_state_path,
+                            api_state_key,
+                            api_id,
+                            api_v,
+                            api_payload,
+                        )?;
+                        std::result::Result::Ok(output_ok)
+                    })(),
+                )
+            }
+        },
+    )
+}
 fn wire__crate__api__set_push_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -770,9 +815,19 @@ impl SseDecode for crate::api::Msg {
                 };
             }
             6 => {
-                return crate::api::Msg::Online;
+                let mut var_id = <String>::sse_decode(deserializer);
+                let mut var_v = <u16>::sse_decode(deserializer);
+                let mut var_payload = <String>::sse_decode(deserializer);
+                return crate::api::Msg::Module {
+                    id: var_id,
+                    v: var_v,
+                    payload: var_payload,
+                };
             }
             7 => {
+                return crate::api::Msg::Online;
+            }
+            8 => {
                 let mut var_text = <String>::sse_decode(deserializer);
                 return crate::api::Msg::Problem { text: var_text };
             }
@@ -901,8 +956,9 @@ fn pde_ffi_dispatcher_primary_impl(
         8 => wire__crate__api__request_history_impl(port, ptr, rust_vec_len, data_len),
         9 => wire__crate__api__request_rules_impl(port, ptr, rust_vec_len, data_len),
         10 => wire__crate__api__request_status_impl(port, ptr, rust_vec_len, data_len),
-        11 => wire__crate__api__set_push_impl(port, ptr, rust_vec_len, data_len),
-        12 => wire__crate__api__set_rules_impl(port, ptr, rust_vec_len, data_len),
+        11 => wire__crate__api__send_module_impl(port, ptr, rust_vec_len, data_len),
+        12 => wire__crate__api__set_push_impl(port, ptr, rust_vec_len, data_len),
+        13 => wire__crate__api__set_rules_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -1043,9 +1099,16 @@ impl flutter_rust_bridge::IntoDart for crate::api::Msg {
                 caps.into_into_dart().into_dart(),
             ]
             .into_dart(),
-            crate::api::Msg::Online => [6.into_dart()].into_dart(),
+            crate::api::Msg::Module { id, v, payload } => [
+                6.into_dart(),
+                id.into_into_dart().into_dart(),
+                v.into_into_dart().into_dart(),
+                payload.into_into_dart().into_dart(),
+            ]
+            .into_dart(),
+            crate::api::Msg::Online => [7.into_dart()].into_dart(),
             crate::api::Msg::Problem { text } => {
-                [7.into_dart(), text.into_into_dart().into_dart()].into_dart()
+                [8.into_dart(), text.into_into_dart().into_dart()].into_dart()
             }
             _ => {
                 unimplemented!("");
@@ -1305,11 +1368,17 @@ impl SseEncode for crate::api::Msg {
                 <u16>::sse_encode(proto, serializer);
                 <Vec<String>>::sse_encode(caps, serializer);
             }
-            crate::api::Msg::Online => {
+            crate::api::Msg::Module { id, v, payload } => {
                 <i32>::sse_encode(6, serializer);
+                <String>::sse_encode(id, serializer);
+                <u16>::sse_encode(v, serializer);
+                <String>::sse_encode(payload, serializer);
+            }
+            crate::api::Msg::Online => {
+                <i32>::sse_encode(7, serializer);
             }
             crate::api::Msg::Problem { text } => {
-                <i32>::sse_encode(7, serializer);
+                <i32>::sse_encode(8, serializer);
                 <String>::sse_encode(text, serializer);
             }
             _ => {

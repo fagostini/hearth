@@ -1,4 +1,5 @@
 // The app's screens, one file each under screens/; widgets.dart has the pieces they share.
+export 'screens/modules.dart';
 export 'screens/pair.dart';
 export 'screens/request.dart';
 export 'screens/rules.dart';

@@ -788,6 +788,7 @@ dependencies = [
  "anyhow",
  "flutter_rust_bridge",
  "hearth-core",
+ "serde_json",
 ]
 
 [[package]]

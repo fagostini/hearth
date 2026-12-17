@@ -67,7 +67,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 1701144575;
+  int get rustContentHash => 1276231991;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -133,6 +133,14 @@ abstract class RustLibApi extends BaseApi {
   Future<void> crateApiRequestStatus({
     required String statePath,
     required List<int> stateKey,
+  });
+
+  Future<void> crateApiSendModule({
+    required String statePath,
+    required List<int> stateKey,
+    required String id,
+    required int v,
+    required String payload,
   });
 
   Future<void> crateApiSetPush({
@@ -509,6 +517,46 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
+  Future<void> crateApiSendModule({
+    required String statePath,
+    required List<int> stateKey,
+    required String id,
+    required int v,
+    required String payload,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(statePath, serializer);
+          sse_encode_list_prim_u_8_loose(stateKey, serializer);
+          sse_encode_String(id, serializer);
+          sse_encode_u_16(v, serializer);
+          sse_encode_String(payload, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 11,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiSendModuleConstMeta,
+        argValues: [statePath, stateKey, id, v, payload],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSendModuleConstMeta => const TaskConstMeta(
+    debugName: "send_module",
+    argNames: ["statePath", "stateKey", "id", "v", "payload"],
+  );
+
+  @override
   Future<void> crateApiSetPush({
     required String statePath,
     required List<int> stateKey,
@@ -524,7 +572,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 11,
+            funcId: 12,
             port: port_,
           );
         },
@@ -560,7 +608,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 12,
+            funcId: 13,
             port: port_,
           );
         },
@@ -779,8 +827,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           caps: dco_decode_list_String(raw[2]),
         );
       case 6:
-        return Msg_Online();
+        return Msg_Module(
+          id: dco_decode_String(raw[1]),
+          v: dco_decode_u_16(raw[2]),
+          payload: dco_decode_String(raw[3]),
+        );
       case 7:
+        return Msg_Online();
+      case 8:
         return Msg_Problem(text: dco_decode_String(raw[1]));
       default:
         throw Exception("unreachable");
@@ -1113,8 +1167,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         var var_caps = sse_decode_list_String(deserializer);
         return Msg_Hello(proto: var_proto, caps: var_caps);
       case 6:
-        return Msg_Online();
+        var var_id = sse_decode_String(deserializer);
+        var var_v = sse_decode_u_16(deserializer);
+        var var_payload = sse_decode_String(deserializer);
+        return Msg_Module(id: var_id, v: var_v, payload: var_payload);
       case 7:
+        return Msg_Online();
+      case 8:
         var var_text = sse_decode_String(deserializer);
         return Msg_Problem(text: var_text);
       default:
@@ -1444,10 +1503,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_i_32(5, serializer);
         sse_encode_u_16(proto, serializer);
         sse_encode_list_String(caps, serializer);
-      case Msg_Online():
+      case Msg_Module(id: final id, v: final v, payload: final payload):
         sse_encode_i_32(6, serializer);
-      case Msg_Problem(text: final text):
+        sse_encode_String(id, serializer);
+        sse_encode_u_16(v, serializer);
+        sse_encode_String(payload, serializer);
+      case Msg_Online():
         sse_encode_i_32(7, serializer);
+      case Msg_Problem(text: final text):
+        sse_encode_i_32(8, serializer);
         sse_encode_String(text, serializer);
     }
   }

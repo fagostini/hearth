@@ -10,6 +10,8 @@ import '../model.dart';
 import 'widgets.dart';
 import 'request.dart';
 import 'pair.dart';
+import 'modules.dart';
+import '../modules.dart';
 
 // ---------- Today ----------
 
@@ -210,6 +212,15 @@ Future<void> _pcSheet(BuildContext context) async {
               Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PairScreen()));
             },
           ),
+          if (modules.isNotEmpty)
+            ListTile(
+              leading: const Icon(Icons.extension_outlined),
+              title: const Text('Modules'),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ModulesScreen()));
+              },
+            ),
           if (ds.isNotEmpty && h != null) ...[
             const Divider(),
             Padding(
