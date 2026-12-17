@@ -6,7 +6,13 @@ use hickory_proto::{
     op::{Message, ResponseCode},
     rr::{rdata::CNAME, Name, RData, Record},
 };
-use std::{collections::HashMap, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, HashMap},
+    net::SocketAddr,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, UdpSocket},
@@ -84,8 +90,51 @@ pub fn write_policies(path: &std::path::Path, p: &[WebPolicy]) -> anyhow::Result
 
 pub enum Verdict {
     Forward,
-    Block,
+    /// The blocklist entry it matched; None for the DNS-over-HTTPS hosts (blocked for every
+    /// filtered child, not counted: browsers look them up on their own).
+    Block(Option<String>),
     Rewrite(&'static str),
+}
+
+/// Where hearth-dns leaves today's blocked lookups for hearthd (its RuntimeDirectory).
+pub const BLOCKED_PATH: &str = "/run/hearth-dns/blocked.json";
+/// Different sites counted per child a day; more are dropped (a flood can't grow the file).
+const MAX_SITES: usize = 200;
+
+/// One child's blocked lookups today: blocklist entry -> lookups.
+#[derive(serde::Serialize, serde::Deserialize, Default, Clone, PartialEq, Debug)]
+pub struct DayBlocks {
+    pub day: String,
+    pub sites: BTreeMap<String, u32>,
+}
+
+/// User -> today's blocked lookups. One per process, like UPSTREAM.
+static BLOCKED: Mutex<BTreeMap<String, DayBlocks>> = Mutex::new(BTreeMap::new());
+
+fn count(all: &mut BTreeMap<String, DayBlocks>, day: &str, user: &str, site: String) {
+    let d = all.entry(user.into()).or_default();
+    if d.day != day {
+        *d = DayBlocks { day: day.into(), sites: BTreeMap::new() };
+    }
+    if d.sites.len() < MAX_SITES || d.sites.contains_key(&site) {
+        *d.sites.entry(site).or_default() += 1;
+    }
+}
+
+/// For hearthd: today's blocked sites per child, most looked up first, and how many different
+/// ones. The file comes from the unprivileged resolver, so sizes are checked.
+pub fn blocked_today(path: &Path, day: &str) -> HashMap<String, (Vec<String>, u32)> {
+    let Ok(bytes) = std::fs::read(path) else { return HashMap::new() };
+    let Ok(all) = serde_json::from_slice::<BTreeMap<String, DayBlocks>>(&bytes) else { return HashMap::new() };
+    all.into_iter()
+        .filter(|(_, d)| d.day == day)
+        .map(|(user, d)| {
+            let mut sites: Vec<_> = d.sites.into_iter().filter(|(s, _)| s.len() <= 255).collect();
+            sites.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+            let n = sites.len().min(MAX_SITES) as u32;
+            (user, (sites.into_iter().take(10).map(|(s, _)| s).collect(), n))
+        })
+        .collect()
 }
 
 /// Does `name` equal `domain` or sit under it? Both lower-case, no trailing dot.
@@ -112,8 +161,11 @@ impl Policy {
     pub fn verdict(&self, name: &str) -> Verdict {
         let name = name.trim_end_matches('.').to_ascii_lowercase();
         let doh = || DOH_HOSTS.iter().any(|d| under(&name, d));
-        if under(&name, DOH_CANARY) || doh() || self.block.iter().any(|d| under(&name, d)) {
-            return Verdict::Block;
+        if let Some(d) = self.block.iter().find(|d| under(&name, d)) {
+            return Verdict::Block(Some(d.clone()));
+        }
+        if under(&name, DOH_CANARY) || doh() {
+            return Verdict::Block(None);
         }
         match self.safesearch.then(|| safesearch(&name)).flatten() {
             Some(target) => Verdict::Rewrite(target),
@@ -130,8 +182,11 @@ async fn answer(policy: &Policy, upstream: SocketAddr, packet: &[u8]) -> Option<
     let q = q.clone();
     match policy.verdict(&q.name().to_ascii()) {
         Verdict::Forward => forward(upstream, packet).await,
-        Verdict::Block => {
+        Verdict::Block(site) => {
             info!(user = policy.user, name = %q.name(), "blocked");
+            if let Some(site) = site {
+                count(&mut BLOCKED.lock().unwrap(), &crate::today(), &policy.user, site);
+            }
             let mut r = Message::response(query.metadata.id, query.metadata.op_code);
             r.metadata.recursion_desired = query.metadata.recursion_desired;
             r.metadata.recursion_available = true;
@@ -271,7 +326,18 @@ pub async fn run(path: PathBuf) -> anyhow::Result<()> {
     // ponytail: the old one stays bound until hearth-dns restarts; harmless, nothing is sent there.
     let mut live: HashMap<(u32, u16), Shared> = HashMap::new();
     let mut last = None;
+    let mut written = Vec::new();
     loop {
+        // Hand today's counts to hearthd when they changed.
+        let now = serde_json::to_vec(&*BLOCKED.lock().unwrap()).unwrap_or_default();
+        if now != written {
+            let tmp = Path::new(BLOCKED_PATH).with_extension("tmp");
+            match std::fs::write(&tmp, &now).and_then(|()| std::fs::rename(&tmp, BLOCKED_PATH)) {
+                Ok(()) => {}
+                Err(e) => warn!(%e, path = BLOCKED_PATH, "blocked counts not written"),
+            }
+            written = now; // tried again at the next change, not every 3 s
+        }
         match std::fs::read(&path) {
             Ok(bytes) if last.as_ref() != Some(&bytes) => match serde_json::from_slice::<Vec<WebPolicy>>(&bytes) {
                 Ok(list) => {
@@ -370,11 +436,12 @@ mod tests {
     fn verdicts() {
         let v = |n| match p().verdict(n) {
             Verdict::Forward => "fwd".to_string(),
-            Verdict::Block => "block".into(),
+            Verdict::Block(Some(site)) => format!("block {site}"),
+            Verdict::Block(None) => "block".into(),
             Verdict::Rewrite(t) => t.into(),
         };
-        assert_eq!(v("www.TikTok.com."), "block");
-        assert_eq!(v("tiktok.com"), "block");
+        assert_eq!(v("www.TikTok.com."), "block tiktok.com");
+        assert_eq!(v("tiktok.com"), "block tiktok.com");
         assert_eq!(v("nottiktok.com"), "fwd");
         assert_eq!(v("use-application-dns.net."), "block");
         assert_eq!(v("dns.google"), "block");
@@ -387,6 +454,30 @@ mod tests {
         assert_eq!(v("example.org"), "fwd");
         let off = Policy { safesearch: false, ..p() };
         assert!(matches!(off.verdict("www.google.com"), Verdict::Forward));
+    }
+
+    #[test]
+    fn blocked_counts() {
+        let mut all = BTreeMap::new();
+        for _ in 0..3 {
+            count(&mut all, "2026-12-17", "mia", "tiktok.com".into());
+        }
+        count(&mut all, "2026-12-17", "mia", "roblox.com".into());
+        count(&mut all, "2026-12-16", "leo", "tiktok.com".into());
+        for i in 0..MAX_SITES + 5 {
+            count(&mut all, "2026-12-17", "flood", format!("s{i}.example"));
+        }
+        assert_eq!(all["flood"].sites.len(), MAX_SITES);
+        let path = std::env::temp_dir().join(format!("hearth-blocked-{}.json", std::process::id()));
+        std::fs::write(&path, serde_json::to_vec(&all).unwrap()).unwrap();
+        let today = blocked_today(&path, "2026-12-17");
+        assert_eq!(today["mia"], (vec!["tiktok.com".to_string(), "roblox.com".to_string()], 2));
+        assert!(!today.contains_key("leo"), "yesterday's counts are not today's");
+        assert_eq!(today["flood"].0.len(), 10);
+        count(&mut all, "2026-12-18", "mia", "roblox.com".into());
+        assert_eq!(all["mia"].sites.len(), 1, "a new day starts from zero");
+        std::fs::remove_file(path).unwrap();
+        assert!(blocked_today(Path::new("/nonexistent"), "2026-12-17").is_empty());
     }
 
     #[test]

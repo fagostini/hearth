@@ -1,5 +1,7 @@
 // The Today card about web filtering says what the rules really are (it used to show demo numbers).
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/painting.dart';
+import 'package:hearth/model.dart';
 import 'package:hearth/screens.dart';
 import 'package:hearth/src/rust/api.dart' as rust;
 
@@ -20,5 +22,35 @@ void main() {
       webSummary([_r('mia', const rust.WebRule(safesearch: false, block: [])), _r('leo', null)]),
       'Web filtering on for 1 of 2 children · no blocked sites',
     );
+    Child kid(List<String> blocked, int n) => Child(
+      name: 'Mia',
+      color: const Color(0xFF000000),
+      tint: const Color(0xFF000000),
+      ink: const Color(0xFF000000),
+      usedMin: 0,
+      limitMin: 60,
+      locked: false,
+      note: '',
+      pill: '',
+      blocked: blocked,
+      blockedN: n,
+    );
+    final rules = [
+      _r('mia', const rust.WebRule(safesearch: true, block: ['tiktok.com', 'roblox.com'])),
+    ];
+    expect(
+      webSummary(rules, [
+        kid(['tiktok.com'], 1),
+      ]),
+      'Web filtering on · SafeSearch · Blocked today: tiktok.com',
+      reason: 'what the filter stopped beats what the list holds',
+    );
+    expect(
+      webSummary(rules, [
+        kid(['tiktok.com', 'roblox.com'], 5),
+      ]),
+      'Web filtering on · SafeSearch · Blocked today: tiktok.com, roblox.com and more',
+    );
+    expect(webSummary(rules, [kid(const [], 0)]), 'Web filtering on · SafeSearch · 2 blocked sites');
   });
 }

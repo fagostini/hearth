@@ -153,6 +153,7 @@ pub fn history_body(children: &[Child], store: &store::Store) -> anyhow::Result<
 /// Today's status of every child, for the parent's phone.
 pub fn status_body(children: &[Child], shared: &api::Shared) -> hearth_core::Body {
     let map = shared.lock().unwrap();
+    let blocked = dns::blocked_today(std::path::Path::new(dns::BLOCKED_PATH), &crate::today());
     hearth_core::Body::Status {
         children: children
             .iter()
@@ -169,7 +170,16 @@ pub fn status_body(children: &[Child], shared: &api::Shared) -> hearth_core::Bod
                 } else {
                     "limit"
                 };
-                hearth_core::ChildStatus { user: c.user.clone(), used_s: c.used.as_secs() as i64, left_s: left, state, reason: reason.into() }
+                let (blocked, blocked_n) = blocked.get(&c.user).cloned().unwrap_or_default();
+                hearth_core::ChildStatus {
+                    user: c.user.clone(),
+                    used_s: c.used.as_secs() as i64,
+                    left_s: left,
+                    state,
+                    reason: reason.into(),
+                    blocked,
+                    blocked_n,
+                }
             })
             .collect(),
     }

@@ -734,6 +734,8 @@ impl SseDecode for crate::api::Kid {
         let mut var_hours = <bool>::sse_decode(deserializer);
         let mut var_parent = <bool>::sse_decode(deserializer);
         let mut var_allowed = <bool>::sse_decode(deserializer);
+        let mut var_blocked = <Vec<String>>::sse_decode(deserializer);
+        let mut var_blockedN = <u32>::sse_decode(deserializer);
         return crate::api::Kid {
             user: var_user,
             used_s: var_usedS,
@@ -742,6 +744,8 @@ impl SseDecode for crate::api::Kid {
             hours: var_hours,
             parent: var_parent,
             allowed: var_allowed,
+            blocked: var_blocked,
+            blocked_n: var_blockedN,
         };
     }
 }
@@ -1157,6 +1161,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::Kid {
             self.hours.into_into_dart().into_dart(),
             self.parent.into_into_dart().into_dart(),
             self.allowed.into_into_dart().into_dart(),
+            self.blocked.into_into_dart().into_dart(),
+            self.blocked_n.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -1351,6 +1357,8 @@ impl SseEncode for crate::api::Kid {
         <bool>::sse_encode(self.hours, serializer);
         <bool>::sse_encode(self.parent, serializer);
         <bool>::sse_encode(self.allowed, serializer);
+        <Vec<String>>::sse_encode(self.blocked, serializer);
+        <u32>::sse_encode(self.blocked_n, serializer);
     }
 }
 

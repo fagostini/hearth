@@ -21,6 +21,9 @@ pub struct Kid {
     pub parent: bool,
     /// Time used up; only the always-allowed apps stay open.
     pub allowed: bool,
+    /// Blocklist sites looked up today, most often first (at most 10), and how many in all.
+    pub blocked: Vec<String>,
+    pub blocked_n: u32,
 }
 
 pub struct Rules {
@@ -195,7 +198,7 @@ fn to_msg(body: Body) -> Option<Msg> {
                 Body::Status { children } => Msg::Status {
                     children: children
                         .into_iter()
-                        .map(|c| Kid { over: c.state == "over", hours: c.reason == "hours", parent: c.reason == "parent", allowed: c.reason == "allowed", user: c.user, used_s: c.used_s, left_s: c.left_s })
+                        .map(|c| Kid { over: c.state == "over", hours: c.reason == "hours", parent: c.reason == "parent", allowed: c.reason == "allowed", blocked: c.blocked, blocked_n: c.blocked_n, user: c.user, used_s: c.used_s, left_s: c.left_s })
                         .collect(),
                 },
                 Body::ExtensionRequest { id, user, minutes, reason } => Msg::Request { id, user, minutes, reason },

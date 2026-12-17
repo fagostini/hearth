@@ -169,8 +169,9 @@ class TodayScreen extends StatelessWidget {
           ),
           const SizedBox(height: 14),
         ],
-        // What's in force, from the rules (the PC doesn't count blocked lookups yet).
-        if (demo ? 'SafeSearch on · 4 sites blocked today' : (live ? webSummary(h.rules.values) : null) case final web?)
+        // What's in force, and what the filter stopped today.
+        if (demo ? 'SafeSearch on · 4 sites blocked today' : (live ? webSummary(h.rules.values, kids) : null)
+            case final web?)
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
             decoration: BoxDecoration(
@@ -381,7 +382,8 @@ class _RequestCard extends StatelessWidget {
 }
 
 /// One line about web filtering from the children's rules; null if no child has it.
-String? webSummary(Iterable<rust.Rules> rules) {
+/// What's in force, and what the filter actually stopped today (from the PC's resolver).
+String? webSummary(Iterable<rust.Rules> rules, [Iterable<Child> kids = const []]) {
   final all = rules.toList();
   final on = [for (final r in all) ?r.web];
   if (on.isEmpty) return null;
@@ -391,6 +393,11 @@ String? webSummary(Iterable<rust.Rules> rules) {
   final safe = on.every((w) => w.safesearch)
       ? ' · SafeSearch'
       : (on.any((w) => w.safesearch) ? ' · SafeSearch for some' : '');
+  final today = {for (final k in kids) ...k.blocked}.toList();
+  if (today.isNotEmpty) {
+    final more = kids.any((k) => k.blockedN > k.blocked.length) || today.length > 3;
+    return '$who$safe · Blocked today: ${today.take(3).join(', ')}${more ? ' and more' : ''}';
+  }
   final sites = {for (final w in on) ...w.block}.length;
   return '$who$safe · ${sites == 0
       ? 'no blocked sites'

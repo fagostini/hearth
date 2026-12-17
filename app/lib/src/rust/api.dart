@@ -182,6 +182,10 @@ class Kid {
   /// Time used up; only the always-allowed apps stay open.
   final bool allowed;
 
+  /// Blocklist sites looked up today, most often first (at most 10), and how many in all.
+  final List<String> blocked;
+  final int blockedN;
+
   const Kid({
     required this.user,
     required this.usedS,
@@ -190,6 +194,8 @@ class Kid {
     required this.hours,
     required this.parent,
     required this.allowed,
+    required this.blocked,
+    required this.blockedN,
   });
 
   @override
@@ -200,7 +206,9 @@ class Kid {
       over.hashCode ^
       hours.hashCode ^
       parent.hashCode ^
-      allowed.hashCode;
+      allowed.hashCode ^
+      blocked.hashCode ^
+      blockedN.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -213,7 +221,9 @@ class Kid {
           over == other.over &&
           hours == other.hours &&
           parent == other.parent &&
-          allowed == other.allowed;
+          allowed == other.allowed &&
+          blocked == other.blocked &&
+          blockedN == other.blockedN;
 }
 
 @freezed

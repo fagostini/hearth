@@ -26,6 +26,12 @@ pub struct ChildStatus {
     /// always-allowed apps stay open). Empty from older PCs.
     #[serde(default)]
     pub reason: String,
+    /// Sites from the child's blocklist looked up today, most often first (at most 10), and
+    /// how many different ones in all. Empty from older PCs.
+    #[serde(default)]
+    pub blocked: Vec<String>,
+    #[serde(default)]
+    pub blocked_n: u32,
 }
 
 /// A child's rules as the app edits them. "School days" are Monday to Friday.

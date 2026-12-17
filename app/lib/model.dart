@@ -15,6 +15,8 @@ class Child {
     required this.pill,
     this.user = '',
     this.parentLock = false,
+    this.blocked = const [],
+    this.blockedN = 0,
   });
 
   final String name;
@@ -28,6 +30,8 @@ class Child {
   final String pill; // e.g. "Until 20:30"
   final String user; // Linux username on the PC; '' in demo data
   final bool parentLock; // a parent locked it for today
+  final List<String> blocked; // blocklist sites looked up today, most often first (max 10)
+  final int blockedN; // how many different ones in all
 
   int get leftMin => (limitMin - usedMin).clamp(0, limitMin);
 }

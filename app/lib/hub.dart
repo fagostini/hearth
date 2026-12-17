@@ -381,6 +381,8 @@ class Hub extends ChangeNotifier {
     return Child(
       user: k?.user ?? name ?? '',
       parentLock: parent,
+      blocked: k?.blocked ?? const [],
+      blockedN: k?.blockedN ?? 0,
       name: _display(k?.user ?? name ?? '?'),
       color: p.$1,
       tint: p.$2,

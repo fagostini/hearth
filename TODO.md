@@ -4,7 +4,7 @@ State on 2026-11-26: v0.1.2 is released on GitHub (.deb, .rpm, signed APK). Linu
 
 ## Fix first
 
-- [x] **Web filtering card shows made-up numbers.** Now a summary of the real rules (who is filtered, SafeSearch, blocked sites); blocked-lookup counts still need hearth-dns to count them. The Today screen says "SafeSearch on · 4 sites blocked today" from demo data (`app/lib/screens.dart:320`). Either have `hearthd` count blocked lookups per child and send them with the status, or hide the card until it does.
+- [x] **Web filtering card shows made-up numbers.** Now a summary of the real rules (who is filtered, SafeSearch, blocked sites); hearth-dns now counts blocked lookups too ("Blocked today: tiktok.com, roblox.com"). The Today screen says "SafeSearch on · 4 sites blocked today" from demo data (`app/lib/screens.dart:320`). Either have `hearthd` count blocked lookups per child and send them with the status, or hide the card until it does.
 
 - [x] **Watching video counts as idle.** Now counted through logind's `IdleHint` on GNOME-based desktops, and on any desktop once it has been seen idle. The hint only adds time (a child can set it).
 - [ ] Check which other desktops set `IdleHint` (KDE, Cinnamon, XFCE) and add them to the list in `crates/hearthd/src/main.rs`. Needs a real session of each: trusting one that never sets it would count an idle PC as used. Until then they're trusted once seen idle.

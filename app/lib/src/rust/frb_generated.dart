@@ -596,7 +596,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Kid dco_decode_kid(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 7) throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    if (arr.length != 9) throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
     return Kid(
       user: dco_decode_String(arr[0]),
       usedS: dco_decode_i_64(arr[1]),
@@ -605,6 +605,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       hours: dco_decode_bool(arr[4]),
       parent: dco_decode_bool(arr[5]),
       allowed: dco_decode_bool(arr[6]),
+      blocked: dco_decode_list_String(arr[7]),
+      blockedN: dco_decode_u_32(arr[8]),
     );
   }
 
@@ -872,6 +874,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_hours = sse_decode_bool(deserializer);
     var var_parent = sse_decode_bool(deserializer);
     var var_allowed = sse_decode_bool(deserializer);
+    var var_blocked = sse_decode_list_String(deserializer);
+    var var_blockedN = sse_decode_u_32(deserializer);
     return Kid(
       user: var_user,
       usedS: var_usedS,
@@ -880,6 +884,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       hours: var_hours,
       parent: var_parent,
       allowed: var_allowed,
+      blocked: var_blocked,
+      blockedN: var_blockedN,
     );
   }
 
@@ -1228,6 +1234,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.hours, serializer);
     sse_encode_bool(self.parent, serializer);
     sse_encode_bool(self.allowed, serializer);
+    sse_encode_list_String(self.blocked, serializer);
+    sse_encode_u_32(self.blockedN, serializer);
   }
 
   @protected
