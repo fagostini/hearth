@@ -44,6 +44,8 @@ sudo hearthd setup
 
 `hearthd setup` asks which accounts belong to children (or creates them), sets their first rules, turns on web filtering, starts Hearth and shows a QR code for the parent app. Install the `.apk` on your phone and scan the code.
 
+Setting up a PC just for the children (a refurbished laptop, say)? `sudo hearthd setup --kid-pc` also installs GCompris, Tux Paint and KTouch from Flathub, keeps them open when time is up, and turns off GNOME Parental Controls' own screen time limits so the two don't fight.
+
 > [!IMPORTANT]
 > Children's accounts must not be administrators.
 

@@ -35,6 +35,9 @@ pub struct ChildRule {
     pub apps: HashMap<String, u64>,
     /// DNS filtering; absent = no filtering for this child.
     pub web: Option<Web>,
+    /// Desktop app IDs that stay open when time is up (`setup --kid-pc` fills it).
+    #[serde(default)]
+    pub always_allowed: Vec<String>,
 }
 
 #[derive(Deserialize, Clone)]
@@ -115,7 +118,7 @@ impl ChildRule {
             weekend_window: win(d[5].window),
             apps,
             web: self.web.as_ref().map(|w| hearth_core::WebRule { safesearch: w.safesearch, block: w.block.clone(), ..Default::default() }),
-            allowed: None, // set from the phone
+            allowed: (!self.always_allowed.is_empty()).then(|| self.always_allowed.clone()),
             apps_only: None,
         })
     }

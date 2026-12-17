@@ -1,7 +1,8 @@
 //! `sudo hearthd setup`: first-run wizard. Picks the child accounts (creating them if
 //! needed), checks they aren't administrators, warns about Malcontent's own limits,
 //! fixes the nss-resolve DNS bypass, writes /etc/hearth/hearthd.toml, starts the
-//! services and offers to pair the parent's phone.
+//! services and offers to pair the parent's phone. `--kid-pc` adds learning apps from
+//! Flathub (always allowed) and turns Malcontent's screen time limits off.
 use crate::config;
 use anyhow::{Context, bail};
 use std::{
@@ -25,7 +26,14 @@ pub const CHROMIUM_POLICY_DIRS: &[&str] = &[
     "/etc/opt/edge/policies/managed",
 ];
 
+/// `setup --kid-pc`: learning apps installed from Flathub for everyone and always allowed
+/// for the children (they stay open when time is up).
+/// ponytail: three apps; a picker by age when someone asks for more.
+const KID_APPS: &[(&str, &str)] =
+    &[("org.kde.gcompris", "GCompris (activities, 2-10)"), ("org.tuxpaint.Tuxpaint", "Tux Paint (drawing)"), ("org.kde.ktouch", "KTouch (typing)")];
+
 struct Child {
+    always_allowed: Vec<String>,
     user: String,
     school: u32,
     weekend: u32,
@@ -33,7 +41,7 @@ struct Child {
     safesearch: bool,
 }
 
-pub async fn run() -> anyhow::Result<()> {
+pub async fn run(kid_pc: bool) -> anyhow::Result<()> {
     anyhow::ensure!(nix_is_root(), "run it as root: sudo hearthd setup");
     println!("Hearth setup\n============\n");
     if Path::new(CONFIG).exists() && !yes(&format!("{CONFIG} exists. Replace it?"), false)? {
@@ -68,13 +76,18 @@ pub async fn run() -> anyhow::Result<()> {
             }
         };
         let safesearch = yes("  Turn on web filtering (SafeSearch on Google, Bing, DuckDuckGo, YouTube)?", true)?;
-        if malcontent_limits(config::uid_of(&fs::read_to_string("/etc/passwd")?, &user).unwrap_or(0)).await {
+        // With --kid-pc the profile offers to turn them off instead.
+        if !kid_pc && malcontent_limits(config::uid_of(&fs::read_to_string("/etc/passwd")?, &user).unwrap_or(0)).await {
             println!(
                 "  Warning: GNOME Parental Controls (Malcontent) also limits {user}'s screen time. Two tools\n  \
                  would lock the same session. Turn its screen time limits off in Settings > Parental Controls."
             );
         }
-        children.push(Child { user, school, weekend, allowed, safesearch });
+        children.push(Child { user, school, weekend, allowed, safesearch, always_allowed: vec![] });
+    }
+
+    if kid_pc {
+        kid_pc_setup(&mut children).await?;
     }
 
     println!("\nThe parent app talks to this PC through an ntfy relay. Messages are end to end");
@@ -115,6 +128,51 @@ pub async fn run() -> anyhow::Result<()> {
     } else {
         println!("Pair later with: sudo hearthd pair");
     }
+    Ok(())
+}
+
+/// The kid-PC profile: learning apps from Flathub, always allowed for the children, and
+/// Malcontent's own screen time limits off (two tools locking one session fight).
+async fn kid_pc_setup(children: &mut [Child]) -> anyhow::Result<()> {
+    println!("\nKid-ready PC");
+    let run = |args: &[&str]| Command::new(args[0]).args(&args[1..]).status().is_ok_and(|s| s.success());
+    if !run(&["flatpak", "--version"]) {
+        println!("  Flatpak isn't installed, so no apps were added. Install it (e.g. sudo apt install flatpak) and run setup again.");
+    } else {
+        for (_, name) in KID_APPS {
+            println!("  {name}");
+        }
+        if yes("  Install these from Flathub, for everyone on this PC?", true)? {
+            let ok = run(&["flatpak", "remote-add", "--system", "--if-not-exists", "flathub", "https://dl.flathub.org/repo/flathub.flatpakrepo"])
+                && run(&[&["flatpak", "install", "--system", "--noninteractive", "flathub"][..], &KID_APPS.iter().map(|(id, _)| *id).collect::<Vec<_>>()].concat());
+            if ok {
+                for c in children.iter_mut() {
+                    c.always_allowed = KID_APPS.iter().map(|(id, _)| id.to_string()).collect();
+                }
+                println!("  Installed. They stay open for the children when time is up (the parent app can change that).");
+            } else {
+                println!("  Installing failed (network?). Nothing else changed; run setup again later.");
+            }
+        }
+    }
+    let passwd = fs::read_to_string("/etc/passwd")?;
+    for c in children.iter() {
+        let uid = config::uid_of(&passwd, &c.user).unwrap_or(0);
+        if malcontent_limits(uid).await && yes(&format!("  Turn off GNOME Parental Controls' screen time limits for {}? Hearth takes over.", c.user), true)? {
+            match malcontent_off(uid).await {
+                Ok(()) => println!("  Done."),
+                Err(e) => println!("  Couldn't ({e}). Turn them off in Settings > Parental Controls."),
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn malcontent_off(uid: u32) -> anyhow::Result<()> {
+    let conn = zbus::Connection::system().await?;
+    let path = format!("/org/freedesktop/Accounts/User{uid}");
+    let p = zbus::Proxy::new(&conn, "org.freedesktop.Accounts", path, "com.endlessm.ParentalControls.SessionLimits").await?;
+    p.set_property("LimitType", 0u32).await?;
     Ok(())
 }
 
@@ -305,6 +363,9 @@ fn config_toml(children: &[Child], relay: &str) -> String {
         if let Some(w) = &c.allowed {
             s += &format!("allowed = {w:?}\n");
         }
+        if !c.always_allowed.is_empty() {
+            s += &format!("always_allowed = {:?}\n", c.always_allowed); // before any [table]
+        }
         for d in ["sat", "sun"] {
             s += &format!("[child.weekday.{d}]\ndaily_minutes = {}\n", c.weekend);
         }
@@ -385,14 +446,16 @@ mod tests {
     #[test]
     fn written_config_loads() {
         let kids = [
-            Child { user: "mia".into(), school: 90, weekend: 150, allowed: Some("07:00-20:00".into()), safesearch: true },
-            Child { user: "leo".into(), school: 0, weekend: 0, allowed: None, safesearch: false },
+            Child { user: "mia".into(), school: 90, weekend: 150, allowed: Some("07:00-20:00".into()), safesearch: true, always_allowed: vec!["org.kde.gcompris".into()] },
+            Child { user: "leo".into(), school: 0, weekend: 0, allowed: None, safesearch: false, always_allowed: vec![] },
         ];
         let cfg: config::Config = toml::from_str(&config_toml(&kids, "https://ntfy.sh")).unwrap();
         assert_eq!(cfg.relay.as_deref(), Some("https://ntfy.sh"));
         let r = cfg.child[0].to_rules().unwrap();
         assert_eq!((r.school_minutes, r.weekend_minutes, r.school_window.as_deref()), (90, 150, Some("07:00-20:00")));
         assert!(cfg.child[0].web.is_some() && cfg.child[1].web.is_none());
+        assert_eq!(r.allowed.as_deref(), Some(&["org.kde.gcompris".to_string()][..]), "kid-pc apps stay open");
+        assert_eq!(cfg.child[1].to_rules().unwrap().allowed, None);
     }
 
     #[test]
