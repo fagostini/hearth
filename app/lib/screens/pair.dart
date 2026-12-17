@@ -177,7 +177,7 @@ class _PairScreenState extends State<PairScreen> with SingleTickerProviderStateM
                     ),
                     const SizedBox(height: 20),
                     Text(
-                      busy ? 'Pairing…' : (error ?? 'Each code works once, for 10 minutes.'),
+                      busy ? 'Pairing… waiting for the PC' : (error ?? 'Each code works once, for 10 minutes.'),
                       textAlign: TextAlign.center,
                       style: body(13, color: error == null ? const Color(0xFFC9CCDD) : const Color(0xFFFFB59A)),
                     ),
@@ -228,6 +228,9 @@ String pairingError(String code, Object e) {
   final t = code.trim();
   if (!t.startsWith('{') || !t.contains('"secret"')) return 'That isn\'t a Hearth pairing code.';
   if (!t.endsWith('}')) return 'Part of the code is missing. Copy all of it, or show a new code on the PC.';
+  if ('$e'.contains('no answer from the PC')) {
+    return 'The PC didn\'t answer. Check it is on, show a new code and try again.';
+  }
   if ('$e'.contains('relay')) return 'Can\'t reach the relay. Check the phone is online and try again.';
   return 'That code didn\'t work. Show a new code on the PC and try again.';
 }
