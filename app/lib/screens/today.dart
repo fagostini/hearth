@@ -1,0 +1,294 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:material_ui/material_ui.dart';
+
+import '../hub.dart';
+import '../main.dart';
+import '../push.dart';
+import '../model.dart';
+import 'widgets.dart';
+import 'request.dart';
+import 'pair.dart';
+
+// ---------- Today ----------
+
+String _hm(DateTime t) => '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+
+String _today() {
+  const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+  const months = [
+    'January',
+    'February',
+    'March',
+    'April',
+    'May',
+    'June',
+    'July',
+    'August',
+    'September',
+    'October',
+    'November',
+    'December',
+  ];
+  final n = DateTime.now();
+  return '${days[n.weekday - 1]} ${n.day} ${months[n.month - 1]} · ${n.hour.toString().padLeft(2, '0')}:${n.minute.toString().padLeft(2, '0')}';
+}
+
+class TodayScreen extends StatelessWidget {
+  const TodayScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final h = hub;
+    if (h == null) return _build(context, null);
+    return ListenableBuilder(listenable: h, builder: (context, _) => _build(context, h));
+  }
+
+  Widget _build(BuildContext context, Hub? h) {
+    final live = h?.live ?? false;
+    // Demo data only when no PC is paired; a paired app waiting for its first update
+    // shows nothing rather than sample children someone could mistake for real.
+    final demo = h == null || !h.paired;
+    final kids = live ? h!.children! : (demo ? Demo.children : <Child>[]);
+    final reqs = h != null && h.paired ? h.requests : [Demo.request];
+    final stale = h?.staleSince;
+    final list = ListView(
+      // Always scrollable, so pull-to-refresh works when the list is short.
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(20, 24, 20, 24),
+      children: [
+        Header(
+          over: demo ? 'Sunday 22 November · 17:46' : (stale == null ? _today() : 'Last update ${_hm(stale)}'),
+          title: 'Today',
+          trailing: Material(
+            color: C.surface,
+            shape: const StadiumBorder(),
+            child: InkWell(
+              customBorder: const StadiumBorder(),
+              onTap: () => _pcSheet(context),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    LiveDot(color: h?.problem == null && stale == null ? const Color(0xFF1F9A8A) : C.muted),
+                    const SizedBox(width: 8),
+                    Text(
+                      h?.problem != null || stale != null ? 'Family PC · offline' : 'Family PC',
+                      style: body(12, weight: 600, color: const Color(0xFF13776A), height: 1.2),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        if (h?.problem != null) ...[
+          const SizedBox(height: 14),
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(color: const Color(0xFFFBE9E0), borderRadius: BorderRadius.circular(16)),
+            child: Text(
+              // The raw error is in the Family PC sheet; here, plain words.
+              'Can\'t reach Hearth\'s relay right now. Retrying…',
+              style: body(13, color: const Color(0xFFA33F14)),
+            ),
+          ),
+        ],
+        if (live && Platform.isAndroid && !Push.available) ...[
+          const SizedBox(height: 14),
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              border: Border.all(color: C.line),
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Text(
+              'To hear about requests while Hearth is closed, install the free ntfy app (F-Droid or Play Store), '
+              'then reopen Hearth.',
+              style: body(13, color: C.muted),
+            ),
+          ),
+        ],
+        for (final req in reqs) ...[const SizedBox(height: 18), _RequestCard(req: req)],
+        const SizedBox(height: 18),
+        if (h != null && h.paired && !live) ...[
+          Panel(
+            child: Text('Waiting for the first update from the PC…', style: body(14, color: C.muted)),
+          ),
+          const SizedBox(height: 14),
+        ],
+        for (final c in kids) ...[
+          Panel(
+            child: Row(
+              children: [
+                Ring(child: c),
+                const SizedBox(width: 18),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(c.name, style: display(22, weight: 700)),
+                      const SizedBox(height: 6),
+                      Text(c.note, style: body(13, color: C.muted)),
+                      const SizedBox(height: 8),
+                      Pill(c.pill, bg: c.tint, fg: c.ink),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+        ],
+        // ponytail: demo only until the PC reports filtering stats.
+        if (!live)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            decoration: BoxDecoration(
+              border: Border.all(color: C.line),
+              borderRadius: BorderRadius.circular(18),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.shield_outlined, size: 20, color: C.muted),
+                const SizedBox(width: 12),
+                Text('SafeSearch on · 4 sites blocked today', style: body(13, color: C.muted)),
+              ],
+            ),
+          ),
+        if (demo) ...[
+          const SizedBox(height: 14),
+          Center(
+            child: Pill('Demo data', bg: C.chip, fg: C.soft),
+          ),
+        ],
+      ],
+    );
+    if (h == null || !h.paired) return list;
+    return RefreshIndicator(
+      color: C.action,
+      onRefresh: () async {
+        if (await h.refresh() || !context.mounted) return;
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('No answer from the PC. It may be off or asleep.')));
+      },
+      child: list,
+    );
+  }
+}
+
+/// The "Family PC" chip: pair again, and choose how wake-ups reach this phone.
+Future<void> _pcSheet(BuildContext context) async {
+  final h = hub;
+  final ds = await Push.distributors();
+  final cur = await Push.current();
+  if (!context.mounted) return;
+  await showModalBottomSheet<void>(
+    context: context,
+    builder: (ctx) => SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Text('Family PC', style: display(20, weight: 700)),
+          ),
+          if (h?.problem case final p?)
+            ListTile(
+              leading: const Icon(Icons.error_outline),
+              title: const Text('Last connection error'),
+              subtitle: Text(p, style: body(12, color: C.muted)),
+            ),
+          ListTile(
+            leading: const Icon(Icons.qr_code_scanner),
+            title: const Text('Pair again'),
+            onTap: () {
+              Navigator.of(ctx).pop();
+              Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PairScreen()));
+            },
+          ),
+          if (ds.isNotEmpty && h != null) ...[
+            const Divider(),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+              child: Text('Notifications while Hearth is closed, through:', style: body(13, color: C.muted)),
+            ),
+            for (final d in ds)
+              ListTile(
+                leading: Icon(d == cur ? Icons.radio_button_checked : Icons.radio_button_unchecked),
+                title: Text(Push.label(d)),
+                subtitle: Text(d, style: body(12, color: C.muted)),
+                onTap: () async {
+                  Navigator.of(ctx).pop();
+                  if (d != cur) await Push.use(h, d);
+                },
+              ),
+          ],
+          const SizedBox(height: 8),
+        ],
+      ),
+    ),
+  );
+}
+
+class _RequestCard extends StatelessWidget {
+  const _RequestCard({required this.req});
+  final TimeRequest req;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: C.night,
+      borderRadius: BorderRadius.circular(22),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(22),
+        onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => RequestScreen(req: req))),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Avatar(req.child),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('ASKING NOW', style: body(12, weight: 600, color: C.mint).copyWith(letterSpacing: 0.7)),
+                        Text(
+                          '${req.child.name} wants ${req.minutes} more minutes',
+                          style: display(19, weight: 700, color: Colors.white, height: 1.2),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Text('“${req.reason}”', style: body(14, color: const Color(0xFFD7DAE8))),
+              const SizedBox(height: 12),
+              Container(
+                constraints: const BoxConstraints(minHeight: 44),
+                padding: const EdgeInsets.symmetric(horizontal: 18),
+                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(999)),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('Answer', style: body(14, weight: 600)),
+                    const SizedBox(width: 6),
+                    const Icon(Icons.arrow_forward, size: 16, color: C.ink),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
