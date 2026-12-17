@@ -60,14 +60,36 @@ fn allowed_only(over_limit: bool, outside_hours: bool, parent_lock: bool, has_al
     over_limit && !outside_hours && !parent_lock && has_allowed && !desktops.is_empty() && desktops.iter().all(|d| app_units(d))
 }
 
-/// SIGTERM each target, SIGKILL what's still there FORCE_AFTER later.
-fn close(closing: &mut HashMap<apps::Target, Instant>, now: Instant, user: &str, app: &str, targets: Vec<apps::Target>, why: &str) {
+/// Closing the same app this many times within REOPEN_WINDOW is an alert.
+const REOPENS: usize = 3;
+const REOPEN_WINDOW: Duration = Duration::from_secs(10 * 60);
+
+/// Note one more close of an app; true once it has been reopened too often.
+fn reopened(times: &mut Vec<Instant>, now: Instant) -> bool {
+    times.retain(|t| now - *t < REOPEN_WINDOW);
+    times.push(now);
+    times.len() >= REOPENS
+}
+
+/// Queue a tamper alert for the phones, once per kind and app a day.
+fn alert(alerted: &mut HashSet<String>, user: &str, out: &mut Vec<hearth_core::Body>, kind: &str, app: &str) {
+    if alerted.insert(format!("{kind}:{app}")) {
+        warn!(user, kind, app, "tamper alert");
+        out.push(hearth_core::Body::Alert { user: user.into(), kind: kind.into(), app: app.into() });
+    }
+}
+
+/// SIGTERM each target, SIGKILL what's still there FORCE_AFTER later. True if a new
+/// SIGTERM went out (something was opened again since the last close).
+fn close(closing: &mut HashMap<apps::Target, Instant>, now: Instant, user: &str, app: &str, targets: Vec<apps::Target>, why: &str) -> bool {
+    let mut fresh = false;
     for cg in targets {
         match closing.get(&cg) {
             None => {
                 info!(user, app, why, "closing");
                 apps::term(&cg);
                 closing.insert(cg, now);
+                fresh = true;
             }
             // Far past the kill time: a new instance reusing the cgroup path
             // (D-Bus activated .service), so it gets a SIGTERM first too.
@@ -75,6 +97,7 @@ fn close(closing: &mut HashMap<apps::Target, Instant>, now: Instant, user: &str,
                 info!(user, app, why, "closing");
                 apps::term(&cg);
                 closing.insert(cg, now);
+                fresh = true;
             }
             Some(t) if now - *t >= FORCE_AFTER => {
                 warn!(user, app, "app still open, killing");
@@ -83,6 +106,7 @@ fn close(closing: &mut HashMap<apps::Target, Instant>, now: Instant, user: &str,
             Some(_) => {}
         }
     }
+    fresh
 }
 
 impl Daemon {
@@ -95,9 +119,11 @@ impl Daemon {
         // Wall clock only decides the day; log jumps (time zone or clock changes).
         let wall = chrono::Local::now();
         let wall_delta = (wall - st.last_wall).num_seconds() - delta.as_secs() as i64;
-        if wall_delta.abs() > 5 * 60 {
+        let jumped = wall_delta.abs() > 5 * 60;
+        if jumped {
             warn!(jump_s = wall_delta, "wall clock jumped");
         }
+        let mut alerts = Vec::new();
         st.last_wall = wall;
 
         let new_day = today();
@@ -119,6 +145,7 @@ impl Daemon {
                 });
                 (c.used, c.app_used, c.bonus) = (Duration::from_secs(used), apps, Duration::from_secs(bonus));
                 c.parent_lock = store.parent_lock(&new_day, c.uid).unwrap_or(false);
+                c.alerted.clear();
                 c.pending = None;
             }
             self.day = new_day;
@@ -146,6 +173,11 @@ impl Daemon {
             });
             if counting {
                 c.used += delta;
+            }
+            // Only a child at the PC can have changed the clock (dual-boot clocks fix themselves
+            // at boot, before anyone logs in).
+            if jumped && !mine.is_empty() {
+                alert(&mut c.alerted, &c.user, &mut alerts, "clock", "");
             }
 
             let today = &c.days[wall.weekday().num_days_from_monday() as usize];
@@ -183,7 +215,11 @@ impl Daemon {
                 for (app, targets) in running {
                     if only_allowed && !allowed.contains(&app) {
                         let targets = targets.into_iter().filter(|t| !keep.contains(t)).collect();
-                        close(&mut st.closing, now, &c.user, &app, targets, "not always-allowed");
+                        if close(&mut st.closing, now, &c.user, &app, targets, "not always-allowed")
+                            && reopened(c.closes.entry(app.clone()).or_default(), now)
+                        {
+                            alert(&mut c.alerted, &c.user, &mut alerts, "reopen", &app);
+                        }
                         continue;
                     }
                     let Some(limit) = c.app_limits.get(&app) else { continue };
@@ -192,7 +228,17 @@ impl Daemon {
                         *used += delta;
                     }
                     if *used >= *limit {
-                        close(&mut st.closing, now, &c.user, &app, targets, "app limit reached");
+                        // A process outside the app's own unit: started from a terminal, a
+                        // renamed launcher or a copy.
+                        let elsewhere = targets.iter().any(|t| matches!(t, apps::Target::Pid(_)));
+                        if close(&mut st.closing, now, &c.user, &app, targets, "app limit reached") {
+                            if reopened(c.closes.entry(app.clone()).or_default(), now) {
+                                alert(&mut c.alerted, &c.user, &mut alerts, "reopen", &app);
+                            }
+                            if elsewhere {
+                                alert(&mut c.alerted, &c.user, &mut alerts, "elsewhere", &app);
+                            }
+                        }
                     }
                 }
             }
@@ -225,6 +271,7 @@ impl Daemon {
             if over && mine.is_empty() {
                 if session::lingers(&c.user) {
                     warn!(user = c.user, "linger on while over the limit, turning it off");
+                    alert(&mut c.alerted, &c.user, &mut alerts, "linger", "");
                     if let Err(e) = self.mgr.set_user_linger(c.uid, false, false).await {
                         warn!(user = c.user, %e, "linger not turned off");
                     }
@@ -257,6 +304,11 @@ impl Daemon {
             }
         }
 
+        if let Some(r) = self.relay.as_mut() {
+            for a in alerts {
+                r.broadcast_where(a, |h| h.proto >= 5); // older phones can't open it
+            }
+        }
         if !reached.is_empty() || std::mem::take(&mut st.announce) {
             if let Some(r) = self.relay.as_mut().filter(|r| r.paired() > 0) {
                 r.broadcast(status_body(&self.children, &self.status)); // a child just hit a limit
@@ -293,5 +345,25 @@ mod tests {
         assert!(!a(true, false, false, false, &["gnome"]), "no allowed apps");
         assert!(!a(true, false, false, true, &[]), "logged out");
         assert!(!a(true, false, false, true, &["gnome", "xfce"]), "a desktop without app units");
+    }
+
+    #[test]
+    fn reopening_three_times_in_ten_minutes_alerts() {
+        let t = std::time::Instant::now();
+        let m = std::time::Duration::from_secs(60);
+        let mut times = Vec::new();
+        assert!(!super::reopened(&mut times, t));
+        assert!(!super::reopened(&mut times, t + 4 * m));
+        assert!(super::reopened(&mut times, t + 9 * m));
+        let mut spread = Vec::new();
+        for i in 0..5 {
+            assert!(!super::reopened(&mut spread, t + i * 6 * m), "one close every 6 minutes is not a loop");
+        }
+        let mut alerted = Default::default();
+        let mut out = Vec::new();
+        super::alert(&mut alerted, "mia", &mut out, "reopen", "minecraft");
+        super::alert(&mut alerted, "mia", &mut out, "reopen", "minecraft");
+        super::alert(&mut alerted, "mia", &mut out, "reopen", "krita");
+        assert_eq!(out.len(), 2, "once per kind and app");
     }
 }

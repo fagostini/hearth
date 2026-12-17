@@ -8,7 +8,7 @@ import 'package:workmanager/workmanager.dart';
 
 import 'hub.dart';
 import 'main.dart' show backgroundCheck;
-import 'screens.dart' show RequestScreen;
+import 'screens.dart' show RequestScreen, alertText;
 
 /// Lets a notification tap open a screen from outside the widget tree.
 final navigator = GlobalKey<NavigatorState>();
@@ -167,6 +167,25 @@ class Push {
   /// change, so it doesn't matter whether the push or the live relay delivered it.
   static Future<void> _announce(Hub hub) async {
     final inFront = WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+    for (final a in hub.alerts) {
+      if (!_shown.add('alert:${a.id}') || inFront) continue;
+      await _notes.show(
+        id: a.id.hashCode,
+        title: 'Hearth: check on ${Hub.display(a.user)}',
+        body: alertText(a),
+        notificationDetails: const NotificationDetails(
+          android: AndroidNotificationDetails(
+            'alerts',
+            'Rule alerts',
+            channelDescription: 'A child seems to be getting around the rules',
+            importance: Importance.high,
+            priority: Priority.high,
+            icon: 'ic_stat_hearth',
+            color: Color(0xFFE8622C),
+          ),
+        ),
+      );
+    }
     for (final r in hub.requests) {
       if (!_shown.add(r.id) || inFront) continue;
       await _notes.show(

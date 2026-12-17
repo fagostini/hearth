@@ -34,6 +34,10 @@ pub struct Child {
     pub parent_lock: bool,
     /// Time used up, but only other apps are closed: the always-allowed ones stay open.
     pub only_allowed: bool,
+    /// Tamper alerts sent today ("kind:app"), so each goes out once a day.
+    pub alerted: std::collections::HashSet<String>,
+    /// App ID -> when the tick recently started closing it, to spot reopening.
+    pub closes: HashMap<String, Vec<Instant>>,
 }
 
 impl Child {
@@ -107,6 +111,8 @@ pub fn load(store: &store::Store, day: &str, r: config::ChildRule, uid: u32) -> 
         over_hours: false,
         parent_lock,
         only_allowed: false,
+        alerted: Default::default(),
+        closes: Default::default(),
     };
     c.set_rules(rules).with_context(|| format!("saved rules for {}", c.user))?;
     Ok(c)

@@ -99,6 +99,27 @@ class TodayScreen extends StatelessWidget {
             ),
           ),
         ],
+        for (final a in h?.alerts ?? const <Alert>[]) ...[
+          const SizedBox(height: 14),
+          Container(
+            padding: const EdgeInsets.fromLTRB(14, 6, 4, 6),
+            decoration: BoxDecoration(color: const Color(0xFFFBE9E0), borderRadius: BorderRadius.circular(16)),
+            child: Row(
+              children: [
+                const Icon(Icons.warning_amber_rounded, color: Color(0xFFA33F14)),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(alertText(a), style: body(13, color: const Color(0xFFA33F14))),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.close, size: 20),
+                  tooltip: 'Dismiss',
+                  onPressed: () => h!.dismissAlert(a),
+                ),
+              ],
+            ),
+          ),
+        ],
         if (live && Platform.isAndroid && !Push.available) ...[
           const SizedBox(height: 14),
           Container(

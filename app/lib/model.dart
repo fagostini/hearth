@@ -32,6 +32,14 @@ class Child {
   int get leftMin => (limitMin - usedMin).clamp(0, limitMin);
 }
 
+/// The PC thinks a child is getting around the rules (once per kind and app a day).
+class Alert {
+  Alert(this.user, this.kind, this.app, this.at);
+  final String user, kind, app;
+  final DateTime at;
+  String get id => '$user:$kind:$app:${at.year}-${at.month}-${at.day}';
+}
+
 class TimeRequest {
   TimeRequest({
     this.id = 'demo',

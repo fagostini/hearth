@@ -229,6 +229,9 @@ sealed class Msg with _$Msg {
   /// Something the PC wants the parent to read (e.g. why a change was refused).
   const factory Msg.notice({required String text}) = Msg_Notice;
 
+  /// A child seems to be getting around the rules (protocol 5).
+  const factory Msg.alert({required String user, required String kind, required String app}) = Msg_Alert;
+
   /// The PC's answer to `hello`: its protocol version and the modules it has.
   const factory Msg.hello({required int proto, required List<String> caps}) = Msg_Hello;
 

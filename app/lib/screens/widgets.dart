@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../main.dart';
 import '../model.dart';
+import '../hub.dart';
 
 // ---------- shared pieces ----------
 
@@ -234,6 +235,18 @@ class ChildSwitch extends StatelessWidget {
 String appName(String id) {
   final last = id.split('.').last.split('_').first;
   return last.isEmpty ? id : last[0].toUpperCase() + last.substring(1);
+}
+
+/// What a tamper alert means, in words.
+String alertText(Alert a) {
+  final name = Hub.display(a.user), app = appName(a.app);
+  return switch (a.kind) {
+    'reopen' => '$name keeps reopening $app after Hearth closed it.',
+    'elsewhere' => '$name started $app another way (from a terminal or a renamed copy) after its limit.',
+    'linger' => '$name set apps to keep running after logging out. Hearth turned that off.',
+    'clock' => 'The PC\'s clock was changed while $name was using it.',
+    _ => 'Something unusual happened on $name\'s account.',
+  };
 }
 
 /// A paired phone still waiting for the PC's first answer (never demo data: it would look real).

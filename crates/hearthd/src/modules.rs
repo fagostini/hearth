@@ -80,7 +80,7 @@ impl Daemon {
         let r = self.relay.as_mut().ok_or("no relay configured")?;
         let prefix = format!("{id}.v");
         let v = installed().into_iter().find(|(i, _)| i == id).and_then(|(_, c)| c[prefix.len()..].parse().ok()).unwrap_or(1);
-        Ok(r.broadcast_where(hearth_core::Body::Module { id: id.into(), v, payload }, |caps| caps.iter().any(|c| c.starts_with(&prefix))))
+        Ok(r.broadcast_where(hearth_core::Body::Module { id: id.into(), v, payload }, |h| h.caps.iter().any(|c| c.starts_with(&prefix))))
     }
 
     /// Extra time for a child from a module (e.g. earned by practice). Shown to the child

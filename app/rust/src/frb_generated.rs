@@ -894,6 +894,16 @@ impl SseDecode for crate::api::Msg {
                 return crate::api::Msg::Notice { text: var_text };
             }
             5 => {
+                let mut var_user = <String>::sse_decode(deserializer);
+                let mut var_kind = <String>::sse_decode(deserializer);
+                let mut var_app = <String>::sse_decode(deserializer);
+                return crate::api::Msg::Alert {
+                    user: var_user,
+                    kind: var_kind,
+                    app: var_app,
+                };
+            }
+            6 => {
                 let mut var_proto = <u16>::sse_decode(deserializer);
                 let mut var_caps = <Vec<String>>::sse_decode(deserializer);
                 return crate::api::Msg::Hello {
@@ -901,7 +911,7 @@ impl SseDecode for crate::api::Msg {
                     caps: var_caps,
                 };
             }
-            6 => {
+            7 => {
                 let mut var_id = <String>::sse_decode(deserializer);
                 let mut var_v = <u16>::sse_decode(deserializer);
                 let mut var_payload = <String>::sse_decode(deserializer);
@@ -911,10 +921,10 @@ impl SseDecode for crate::api::Msg {
                     payload: var_payload,
                 };
             }
-            7 => {
+            8 => {
                 return crate::api::Msg::Online;
             }
-            8 => {
+            9 => {
                 let mut var_text = <String>::sse_decode(deserializer);
                 return crate::api::Msg::Problem { text: var_text };
             }
@@ -1186,22 +1196,29 @@ impl flutter_rust_bridge::IntoDart for crate::api::Msg {
             crate::api::Msg::Notice { text } => {
                 [4.into_dart(), text.into_into_dart().into_dart()].into_dart()
             }
-            crate::api::Msg::Hello { proto, caps } => [
+            crate::api::Msg::Alert { user, kind, app } => [
                 5.into_dart(),
+                user.into_into_dart().into_dart(),
+                kind.into_into_dart().into_dart(),
+                app.into_into_dart().into_dart(),
+            ]
+            .into_dart(),
+            crate::api::Msg::Hello { proto, caps } => [
+                6.into_dart(),
                 proto.into_into_dart().into_dart(),
                 caps.into_into_dart().into_dart(),
             ]
             .into_dart(),
             crate::api::Msg::Module { id, v, payload } => [
-                6.into_dart(),
+                7.into_dart(),
                 id.into_into_dart().into_dart(),
                 v.into_into_dart().into_dart(),
                 payload.into_into_dart().into_dart(),
             ]
             .into_dart(),
-            crate::api::Msg::Online => [7.into_dart()].into_dart(),
+            crate::api::Msg::Online => [8.into_dart()].into_dart(),
             crate::api::Msg::Problem { text } => {
-                [8.into_dart(), text.into_into_dart().into_dart()].into_dart()
+                [9.into_dart(), text.into_into_dart().into_dart()].into_dart()
             }
             _ => {
                 unimplemented!("");
@@ -1459,22 +1476,28 @@ impl SseEncode for crate::api::Msg {
                 <i32>::sse_encode(4, serializer);
                 <String>::sse_encode(text, serializer);
             }
-            crate::api::Msg::Hello { proto, caps } => {
+            crate::api::Msg::Alert { user, kind, app } => {
                 <i32>::sse_encode(5, serializer);
+                <String>::sse_encode(user, serializer);
+                <String>::sse_encode(kind, serializer);
+                <String>::sse_encode(app, serializer);
+            }
+            crate::api::Msg::Hello { proto, caps } => {
+                <i32>::sse_encode(6, serializer);
                 <u16>::sse_encode(proto, serializer);
                 <Vec<String>>::sse_encode(caps, serializer);
             }
             crate::api::Msg::Module { id, v, payload } => {
-                <i32>::sse_encode(6, serializer);
+                <i32>::sse_encode(7, serializer);
                 <String>::sse_encode(id, serializer);
                 <u16>::sse_encode(v, serializer);
                 <String>::sse_encode(payload, serializer);
             }
             crate::api::Msg::Online => {
-                <i32>::sse_encode(7, serializer);
+                <i32>::sse_encode(8, serializer);
             }
             crate::api::Msg::Problem { text } => {
-                <i32>::sse_encode(8, serializer);
+                <i32>::sse_encode(9, serializer);
                 <String>::sse_encode(text, serializer);
             }
             _ => {

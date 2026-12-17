@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 
 /// Message protocol version, sent in `Body::Hello`. 1 = before Hello existed (a peer that
 /// never sends Hello is version 1 and understands none of the variants added since).
-/// 2 = Hello, Module. 3 = Lock, Grant. 4 = Rules.allowed.
-pub const PROTO: u16 = 4;
+/// 2 = Hello, Module. 3 = Lock, Grant. 4 = Rules.allowed. 5 = Alert.
+pub const PROTO: u16 = 5;
 
 // ---------- messages ----------
 
@@ -120,6 +120,10 @@ pub enum Body {
     /// Both ways: a module's own message. hearth-core never looks inside `payload`; the
     /// module's crate defines it. Only sent to a peer whose `caps` list `id`.
     Module { id: String, v: u16, payload: serde_json::Value },
+    /// PC -> phone (protocol 5): a child seems to be getting around the rules. The phone
+    /// words it from `kind` ("reopen", "elsewhere", "linger", "clock"; others: a generic
+    /// line) and `app` (a desktop app ID, or empty). Sent once per kind and app a day.
+    Alert { user: String, kind: String, app: String },
     /// Phone -> PC (protocol 3): lock a child for the rest of today (`on`), or lift that lock.
     Lock { user: String, on: bool },
     /// Phone -> PC (protocol 3): extra time for a child today, without a request.
@@ -185,6 +189,7 @@ mod tests {
             Body::Hello { proto: PROTO, caps: vec!["learning.v1".into()] },
             Body::Lock { user: "mia".into(), on: true },
             Body::Grant { user: "mia".into(), minutes: 15 },
+            Body::Alert { user: "mia".into(), kind: "reopen".into(), app: "minecraft".into() },
             Body::Module { id: "learning".into(), v: 1, payload: serde_json::json!({"task": "spelling", "done": true}) },
         ] {
             let wire = Channel::new(&phone, &mut phone_peer).unwrap().seal(b.clone(), 2).unwrap();

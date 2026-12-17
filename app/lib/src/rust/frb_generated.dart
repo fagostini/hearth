@@ -688,16 +688,22 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 4:
         return Msg_Notice(text: dco_decode_String(raw[1]));
       case 5:
-        return Msg_Hello(proto: dco_decode_u_16(raw[1]), caps: dco_decode_list_String(raw[2]));
+        return Msg_Alert(
+          user: dco_decode_String(raw[1]),
+          kind: dco_decode_String(raw[2]),
+          app: dco_decode_String(raw[3]),
+        );
       case 6:
+        return Msg_Hello(proto: dco_decode_u_16(raw[1]), caps: dco_decode_list_String(raw[2]));
+      case 7:
         return Msg_Module(
           id: dco_decode_String(raw[1]),
           v: dco_decode_u_16(raw[2]),
           payload: dco_decode_String(raw[3]),
         );
-      case 7:
-        return Msg_Online();
       case 8:
+        return Msg_Online();
+      case 9:
         return Msg_Problem(text: dco_decode_String(raw[1]));
       default:
         throw Exception("unreachable");
@@ -1012,17 +1018,22 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         var var_text = sse_decode_String(deserializer);
         return Msg_Notice(text: var_text);
       case 5:
+        var var_user = sse_decode_String(deserializer);
+        var var_kind = sse_decode_String(deserializer);
+        var var_app = sse_decode_String(deserializer);
+        return Msg_Alert(user: var_user, kind: var_kind, app: var_app);
+      case 6:
         var var_proto = sse_decode_u_16(deserializer);
         var var_caps = sse_decode_list_String(deserializer);
         return Msg_Hello(proto: var_proto, caps: var_caps);
-      case 6:
+      case 7:
         var var_id = sse_decode_String(deserializer);
         var var_v = sse_decode_u_16(deserializer);
         var var_payload = sse_decode_String(deserializer);
         return Msg_Module(id: var_id, v: var_v, payload: var_payload);
-      case 7:
-        return Msg_Online();
       case 8:
+        return Msg_Online();
+      case 9:
         var var_text = sse_decode_String(deserializer);
         return Msg_Problem(text: var_text);
       default:
@@ -1327,19 +1338,24 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case Msg_Notice(text: final text):
         sse_encode_i_32(4, serializer);
         sse_encode_String(text, serializer);
-      case Msg_Hello(proto: final proto, caps: final caps):
+      case Msg_Alert(user: final user, kind: final kind, app: final app):
         sse_encode_i_32(5, serializer);
+        sse_encode_String(user, serializer);
+        sse_encode_String(kind, serializer);
+        sse_encode_String(app, serializer);
+      case Msg_Hello(proto: final proto, caps: final caps):
+        sse_encode_i_32(6, serializer);
         sse_encode_u_16(proto, serializer);
         sse_encode_list_String(caps, serializer);
       case Msg_Module(id: final id, v: final v, payload: final payload):
-        sse_encode_i_32(6, serializer);
+        sse_encode_i_32(7, serializer);
         sse_encode_String(id, serializer);
         sse_encode_u_16(v, serializer);
         sse_encode_String(payload, serializer);
       case Msg_Online():
-        sse_encode_i_32(7, serializer);
-      case Msg_Problem(text: final text):
         sse_encode_i_32(8, serializer);
+      case Msg_Problem(text: final text):
+        sse_encode_i_32(9, serializer);
         sse_encode_String(text, serializer);
     }
   }

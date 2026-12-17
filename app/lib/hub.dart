@@ -113,6 +113,16 @@ class Hub extends ChangeNotifier {
 
   /// A message from the PC for the parent (e.g. a refused rule change). Shown once.
   String? notice;
+
+  /// Tamper alerts from the PC, newest first. Kept until dismissed or the app restarts.
+  /// ponytail: memory only; the audit list (G6) will keep them on the PC.
+  final List<Alert> alerts = [];
+
+  void dismissAlert(Alert a) {
+    alerts.remove(a);
+    notifyListeners();
+  }
+
   final List<TimeRequest> requests = [];
   String? problem;
   StreamSubscription<rust.Msg>? _sub;
@@ -248,6 +258,12 @@ class Hub extends ChangeNotifier {
         }
       case rust.Msg_Notice(:final text):
         notice = text;
+      case rust.Msg_Alert(:final user, :final kind, :final app):
+        final a = Alert(user, kind, app, DateTime.now());
+        alerts
+          ..removeWhere((x) => x.id == a.id)
+          ..insert(0, a);
+        if (alerts.length > 20) alerts.removeLast();
       case rust.Msg_Hello(:final proto, :final caps):
         pcProto = proto;
         pcCaps = caps;

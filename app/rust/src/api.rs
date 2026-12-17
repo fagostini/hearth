@@ -101,6 +101,8 @@ pub enum Msg {
     Rules { children: Vec<Rules> },
     /// Something the PC wants the parent to read (e.g. why a change was refused).
     Notice { text: String },
+    /// A child seems to be getting around the rules (protocol 5).
+    Alert { user: String, kind: String, app: String },
     /// The PC's answer to `hello`: its protocol version and the modules it has.
     Hello { proto: u16, caps: Vec<String> },
     /// A module's message; `payload` is JSON.
@@ -209,6 +211,7 @@ fn to_msg(body: Body) -> Option<Msg> {
                 },
                 Body::Rules { children } => Msg::Rules { children: children.into_iter().map(Rules::from).collect() },
                 Body::Notice { text } => Msg::Notice { text },
+                Body::Alert { user, kind, app } => Msg::Alert { user, kind, app },
                 Body::Hello { proto, caps } => Msg::Hello { proto, caps },
                 Body::Module { id, v, payload } => Msg::Module { id, v, payload: payload.to_string() },
         _ => return None,

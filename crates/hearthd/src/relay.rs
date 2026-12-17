@@ -130,10 +130,10 @@ impl Relay {
 
     /// Send to the phones whose last Hello passes `wanted` (phones that never sent Hello
     /// don't). Returns how many.
-    pub fn broadcast_where(&mut self, body: Body, wanted: impl Fn(&[String]) -> bool) -> u32 {
+    pub fn broadcast_where(&mut self, body: Body, wanted: impl Fn(&Hello) -> bool) -> u32 {
         let mut n = 0;
         for i in 0..self.peers.len() {
-            if self.caps.get(&self.peers[i].public).is_some_and(|h| wanted(&h.caps)) {
+            if self.caps.get(&self.peers[i].public).is_some_and(&wanted) {
                 self.seal_and_send(i, &body);
                 n += 1;
             }
@@ -345,8 +345,8 @@ mod tests {
         assert_eq!(r.caps[&key], super::Hello { proto: 2, caps: vec!["learning.v1".into()] });
         // Module messages go only to phones whose app has the module.
         let msg = || Body::Module { id: "learning".into(), v: 1, payload: serde_json::json!({}) };
-        assert_eq!(r.broadcast_where(msg(), |c| c.iter().any(|c| c.starts_with("learning.v"))), 1);
-        assert_eq!(r.broadcast_where(msg(), |c| c.iter().any(|c| c.starts_with("route.v"))), 0);
+        assert_eq!(r.broadcast_where(msg(), |h| h.caps.iter().any(|c| c.starts_with("learning.v"))), 1);
+        assert_eq!(r.broadcast_where(msg(), |h| h.caps.iter().any(|c| c.starts_with("route.v"))), 0);
         // A message type from a newer app is swallowed, not treated as tampering.
         #[derive(serde::Serialize)]
         #[serde(tag = "type", rename_all = "snake_case")]
