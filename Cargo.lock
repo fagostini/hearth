@@ -793,6 +793,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "hearth-network"
+version = "0.1.3"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "futures-util",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "zbus",
+]
+
+[[package]]
 name = "hearth_bridge"
 version = "0.1.3"
 dependencies = [

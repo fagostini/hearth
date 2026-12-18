@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart' show Widget;
 
 import 'hub.dart';
 import 'screens/learning.dart';
+import 'screens/network.dart';
 
 class HearthModule {
   const HearthModule({
@@ -50,5 +51,15 @@ const List<HearthModule> modules = [
     package: 'hearth-learning',
     onMessage: onLearning,
     screen: LearningScreen.new,
+  ),
+  HearthModule(
+    id: 'network',
+    cap: 'network.v1',
+    title: 'Home network',
+    description:
+        'Web rules and a bedtime for the console, TV or school laptop, through the PC as the home network\'s DNS.',
+    package: 'hearth-network',
+    onMessage: onNetwork,
+    screen: NetworkScreen.new,
   ),
 ];

@@ -2,13 +2,16 @@
 //! service (systemd DynamicUser), so DNS parsing never happens as root.
 //! nftables (installed by hearthd, see `nft_rules`) redirects each child's port-53
 //! traffic to that child's port; the port is how we know whose query it is.
+//! With the hearth-network module, it also answers the home network on port 53 of the LAN
+//! address: a device (by MAC) assigned to a child gets that child's web rules, and a device
+//! with a bedtime gets no answers then (see `LAN_PATH`).
 use hickory_proto::{
     op::{Message, ResponseCode},
     rr::{rdata::CNAME, Name, RData, Record},
 };
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
-    net::SocketAddr,
+    net::{IpAddr, SocketAddr},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, RwLock},
     time::{Duration, Instant},
@@ -285,18 +288,34 @@ impl Policy {
     }
 }
 
+/// Whose rules a query gets.
+enum Who {
+    Child(Policy),
+    /// A home-network device with no child's rules: forwarded as is.
+    Open,
+    /// A home-network device in its bedtime: no answers.
+    Off,
+}
+
 /// Answer one query packet. None = drop (unparseable, or upstream silent).
-async fn answer(policy: &Policy, upstream: SocketAddr, packet: &[u8]) -> Option<Vec<u8>> {
+async fn answer(who: &Who, upstream: SocketAddr, packet: &[u8]) -> Option<Vec<u8>> {
     let query = Message::from_vec(packet).ok()?;
     // Only the first question is checked, so refuse to forward a packet with more.
     let [q] = query.queries.as_slice() else { return None };
     let q = q.clone();
-    match policy.verdict(&q.name().to_ascii()) {
+    let verdict = match who {
+        Who::Child(policy) => policy.verdict(&q.name().to_ascii()),
+        Who::Open => Verdict::Forward,
+        Who::Off => Verdict::Block(None),
+    };
+    match verdict {
         Verdict::Forward => forward(upstream, packet).await,
         Verdict::Block(site) => {
-            info!(user = policy.user, name = %q.name(), "blocked");
-            if let Some(site) = site {
-                count(&mut BLOCKED.lock().unwrap(), &crate::today(), &policy.user, site);
+            if let Who::Child(policy) = who {
+                info!(user = policy.user, name = %q.name(), "blocked");
+                if let Some(site) = site {
+                    count(&mut BLOCKED.lock().unwrap(), &crate::today(), &policy.user, site);
+                }
             }
             let mut r = Message::response(query.metadata.id, query.metadata.op_code);
             r.metadata.recursion_desired = query.metadata.recursion_desired;
@@ -341,46 +360,55 @@ pub fn upstream(resolv_conf: &str) -> Option<SocketAddr> {
     })
 }
 
-/// Listen on 127.0.0.1 and ::1. A failed ::1 bind (IPv6 turned off) is logged and skipped;
-/// Err only if 127.0.0.1 failed, and then nothing was spawned.
+/// Who a query from this address is for.
+type Pick = Arc<dyn Fn(IpAddr) -> Option<Who> + Send + Sync>;
+
+/// One child's resolver: 127.0.0.1 and ::1 on their port.
 async fn serve(policy: Shared, port: u16) -> anyhow::Result<()> {
-    // Per child: a flood of queries is dropped instead of using up the service's file
+    let pick: Pick = Arc::new(move |_| Some(Who::Child(policy.read().unwrap().clone())));
+    listen(&["127.0.0.1", "::1"], port, pick).await
+}
+
+/// Listen on each of `ips` (UDP and TCP). A failed ::1 bind (IPv6 turned off) is logged and
+/// skipped; Err if any other failed, and then nothing more was spawned. `pick` None = drop.
+async fn listen(ips: &[&str], port: u16, pick: Pick) -> anyhow::Result<()> {
+    // Per listener: a flood of queries is dropped instead of using up the service's file
     // descriptors, which would break filtering for every child.
     let inflight = Arc::new(tokio::sync::Semaphore::new(MAX_INFLIGHT));
-    for ip in ["127.0.0.1", "::1"] {
+    for ip in ips {
         let addr = SocketAddr::new(ip.parse()?, port);
         let bound = async { Ok::<_, std::io::Error>((UdpSocket::bind(addr).await?, TcpListener::bind(addr).await?)) };
         let (udp, tcp) = match bound.await {
             Ok(b) => b,
-            Err(e) if ip == "::1" => {
+            Err(e) if *ip == "::1" => {
                 warn!(%addr, %e, "can't listen on IPv6, IPv4 only");
                 continue;
             }
             Err(e) => return Err(e).with_context(|| format!("can't listen on {addr}")),
         };
         let udp = Arc::new(udp);
-        let (p, sem) = (policy.clone(), inflight.clone());
+        let (p, sem) = (pick.clone(), inflight.clone());
         tokio::spawn(async move {
             let mut buf = vec![0u8; 4096];
             loop {
                 let Ok((n, from)) = udp.recv_from(&mut buf).await else { continue };
                 let Ok(permit) = sem.clone().try_acquire_owned() else { continue };
-                let (udp, p, pkt) = (udp.clone(), p.clone(), buf[..n].to_vec());
+                let Some(who) = p(from.ip()) else { continue };
+                let (udp, pkt) = (udp.clone(), buf[..n].to_vec());
                 tokio::spawn(async move {
                     let _permit = permit;
-                    let snapshot = p.read().unwrap().clone();
-                    if let Some(r) = answer(&snapshot, current_upstream(), &pkt).await {
+                    if let Some(r) = answer(&who, current_upstream(), &pkt).await {
                         let _ = udp.send_to(&r, from).await;
                     }
                 });
             }
         });
-        let (p, sem) = (policy.clone(), inflight.clone());
+        let (p, sem) = (pick.clone(), inflight.clone());
         tokio::spawn(async move {
             loop {
-                let Ok((mut s, _)) = tcp.accept().await else { continue };
+                let Ok((mut s, from)) = tcp.accept().await else { continue };
                 let Ok(permit) = sem.clone().try_acquire_owned() else { continue };
-                let p = p.clone();
+                let Some(who) = p(from.ip()) else { continue };
                 tokio::spawn(async move {
                     let _permit = permit;
                     let mut len = [0u8; 2];
@@ -392,8 +420,7 @@ async fn serve(policy: Shared, port: u16) -> anyhow::Result<()> {
                         std::io::Result::Ok(pkt)
                     };
                     let Ok(Ok(pkt)) = tokio::time::timeout(Duration::from_secs(5), read).await else { return };
-                    let snapshot = p.read().unwrap().clone();
-                    if let Some(r) = answer(&snapshot, current_upstream(), &pkt).await {
+                    if let Some(r) = answer(&who, current_upstream(), &pkt).await {
                         let _ = s.write_all(&(r.len() as u16).to_be_bytes()).await;
                         let _ = s.write_all(&r).await;
                     }
@@ -405,6 +432,81 @@ async fn serve(policy: Shared, port: u16) -> anyhow::Result<()> {
 }
 
 const MAX_INFLIGHT: usize = 128;
+
+/// Written by the hearth-network module: the LAN address to answer on, and the devices it
+/// knows. Absent = no home-network resolver.
+pub const LAN_PATH: &str = "/run/hearth-network/lan.json";
+
+#[derive(serde::Deserialize, Clone, Default, PartialEq)]
+pub struct Lan {
+    /// IPv4 address of this machine on the home network.
+    pub listen: String,
+    pub devices: Vec<LanDevice>,
+}
+
+#[derive(serde::Deserialize, Clone, Default, PartialEq)]
+pub struct LanDevice {
+    /// "aa:bb:cc:dd:ee:ff", lower case.
+    pub mac: String,
+    /// The child whose web rules it gets ("" = none).
+    #[serde(default)]
+    pub user: String,
+    /// "HH:MM-HH:MM", may cross midnight: no answers then ("" = none).
+    #[serde(default)]
+    pub off: String,
+}
+
+/// The LAN devices and every child's web rules, for the home-network listener.
+static LAN: RwLock<(Vec<LanDevice>, Vec<Policy>)> = RwLock::new((Vec::new(), Vec::new()));
+
+/// MAC of `ip` from the kernel's ARP table (/proc/net/arp), lower case.
+fn mac_of(arp: &str, ip: &str) -> Option<String> {
+    arp.lines().skip(1).find_map(|l| {
+        let f: Vec<&str> = l.split_whitespace().collect();
+        (f.len() >= 4 && f[0] == ip && f[3] != "00:00:00:00:00:00").then(|| f[3].to_ascii_lowercase())
+    })
+}
+
+/// `now` inside "HH:MM-HH:MM" (which may cross midnight, 21:00-07:00).
+fn in_window(window: &str, now: chrono::NaiveTime) -> bool {
+    let Some((a, b)) = window.split_once('-') else { return false };
+    let t = |s: &str| chrono::NaiveTime::parse_from_str(s.trim(), "%H:%M").ok();
+    match (t(a), t(b)) {
+        (Some(a), Some(b)) if a <= b => now >= a && now < b,
+        (Some(a), Some(b)) => now >= a || now < b,
+        _ => false,
+    }
+}
+
+/// Only the home network gets answers (not a resolver open to the internet).
+fn private(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v) => v.is_private() || v.is_link_local() || v.is_loopback(),
+        IpAddr::V6(_) => false, // ponytail: IPv4 only; the MAC comes from the ARP table
+    }
+}
+
+/// Whose rules a home-network query gets: by its MAC, the device's bedtime, then its child.
+fn lan_who(ip: IpAddr, arp: &str, devices: &[LanDevice], policies: &[Policy], now: chrono::NaiveTime) -> Option<Who> {
+    if !private(ip) {
+        return None;
+    }
+    let mac = mac_of(arp, &ip.to_string());
+    let Some(d) = mac.and_then(|m| devices.iter().find(|d| d.mac == m)) else { return Some(Who::Open) };
+    if !d.off.is_empty() && in_window(&d.off, now) {
+        return Some(Who::Off);
+    }
+    Some(policies.iter().find(|p| p.user == d.user && !d.user.is_empty()).map_or(Who::Open, |p| Who::Child(p.clone())))
+}
+
+async fn serve_lan(addr: &str) -> anyhow::Result<()> {
+    let pick: Pick = Arc::new(|ip| {
+        let arp = std::fs::read_to_string("/proc/net/arp").unwrap_or_default(); // ponytail: read per query; small
+        let lan = LAN.read().unwrap();
+        lan_who(ip, &arp, &lan.0, &lan.1, chrono::Local::now().time())
+    });
+    listen(&[addr], 53, pick).await
+}
 
 /// Where queries go: the system's nameserver from resolv.conf, re-read every few seconds.
 /// One per process (hearth-dns serves every child), so a static is enough.
@@ -441,7 +543,33 @@ pub async fn run(path: PathBuf) -> anyhow::Result<()> {
     // Categories some child uses, and when each is due for download.
     let mut wanted = BTreeSet::new();
     let next: Arc<Mutex<HashMap<&'static str, Instant>>> = Default::default();
+    let (mut lan_last, mut lan_listening) = (None::<Vec<u8>>, String::new());
     loop {
+        // The home-network resolver (hearth-network module): devices change, the listener
+        // starts once there is an address. ponytail: a changed address gets a new listener;
+        // the old one stays bound until a restart.
+        if let Ok(bytes) = std::fs::read(LAN_PATH)
+            && lan_last.as_ref() != Some(&bytes)
+        {
+            match serde_json::from_slice::<Lan>(&bytes) {
+                Ok(lan) => {
+                    LAN.write().unwrap().0 = lan.devices;
+                    if !lan.listen.is_empty() && lan.listen != lan_listening {
+                        match serve_lan(&lan.listen).await {
+                            Ok(()) => {
+                                info!(listen = lan.listen, "home-network resolver listening");
+                                lan_listening = lan.listen.clone();
+                            }
+                            Err(e) => error!("{e:#}: home-network resolver not listening"),
+                        }
+                    }
+                    if lan_listening == lan.listen || lan.listen.is_empty() {
+                        lan_last = Some(bytes);
+                    }
+                }
+                Err(e) => warn!(%e, "lan.json unreadable"),
+            }
+        }
         for &(cat, url) in LIST_URLS {
             let due = next.lock().unwrap().get(cat).is_none_or(|t| Instant::now() >= *t);
             if wanted.contains(cat) && due {
@@ -469,6 +597,7 @@ pub async fn run(path: PathBuf) -> anyhow::Result<()> {
                 Ok(list) => {
                     wanted = list.iter().flat_map(|w| w.categories.iter().cloned()).collect();
                     let mut all_up = true;
+                    let mut lan_policies = Vec::new();
                     for w in list {
                         let p = Policy {
                             user: w.user.clone(),
@@ -478,6 +607,7 @@ pub async fn run(path: PathBuf) -> anyhow::Result<()> {
                             allow_only: w.allow_only,
                             allow: w.allow.iter().map(|d| d.trim_end_matches('.').to_ascii_lowercase()).collect(),
                         };
+                        lan_policies.push(p.clone());
                         match live.get(&(w.uid, w.port)) {
                             Some(shared) => *shared.write().unwrap() = p,
                             None => {
@@ -494,6 +624,7 @@ pub async fn run(path: PathBuf) -> anyhow::Result<()> {
                             }
                         }
                     }
+                    LAN.write().unwrap().1 = lan_policies;
                     info!(children = live.len(), "web rules loaded");
                     if all_up {
                         last = Some(bytes);
@@ -560,6 +691,32 @@ mod tests {
 
     fn p() -> Policy {
         Policy { user: "a".into(), block: vec!["tiktok.com".into()], safesearch: true, categories: vec![], allow_only: false, allow: vec![] }
+    }
+
+    #[test]
+    fn home_network() {
+        let arp = "IP address       HW type     Flags       HW address            Mask     Device\n\
+                   192.168.1.20     0x1         0x2         AA:BB:CC:00:00:01     *        wlan0\n\
+                   192.168.1.21     0x1         0x2         aa:bb:cc:00:00:02     *        wlan0\n\
+                   192.168.1.22     0x1         0x0         00:00:00:00:00:00     *        wlan0\n";
+        assert_eq!(mac_of(arp, "192.168.1.20").as_deref(), Some("aa:bb:cc:00:00:01"));
+        assert_eq!(mac_of(arp, "192.168.1.22"), None, "incomplete entry");
+        let t = |h, m| chrono::NaiveTime::from_hms_opt(h, m, 0).unwrap();
+        assert!(in_window("21:00-07:00", t(23, 0)) && in_window("21:00-07:00", t(6, 59)) && !in_window("21:00-07:00", t(7, 0)));
+        assert!(in_window("12:00-13:00", t(12, 30)) && !in_window("12:00-13:00", t(13, 0)));
+        assert!(!in_window("", t(12, 0)) && !in_window("nonsense", t(12, 0)));
+
+        let devices = vec![
+            LanDevice { mac: "aa:bb:cc:00:00:01".into(), user: "a".into(), off: "21:00-07:00".into() },
+            LanDevice { mac: "aa:bb:cc:00:00:02".into(), user: "nobody".into(), off: String::new() },
+        ];
+        let pol = vec![p()];
+        let who = |ip: &str, h| lan_who(ip.parse().unwrap(), arp, &devices, &pol, t(h, 0));
+        assert!(matches!(who("192.168.1.20", 12), Some(Who::Child(c)) if c.user == "a"), "the child's rules");
+        assert!(matches!(who("192.168.1.20", 22), Some(Who::Off)), "bedtime");
+        assert!(matches!(who("192.168.1.21", 12), Some(Who::Open)), "a child without web rules");
+        assert!(matches!(who("192.168.1.99", 12), Some(Who::Open)), "unknown device");
+        assert!(who("8.8.8.8", 12).is_none(), "not the home network");
     }
 
     #[test]
@@ -651,7 +808,7 @@ mod tests {
             Name::from_ascii("www.tiktok.com.").unwrap(),
             hickory_proto::rr::RecordType::A,
         ));
-        let r = answer(&p(), "127.0.0.1:9".parse().unwrap(), &q.to_vec().unwrap()).await.unwrap();
+        let r = answer(&Who::Child(p()), "127.0.0.1:9".parse().unwrap(), &q.to_vec().unwrap()).await.unwrap();
         let r = Message::from_vec(&r).unwrap();
         assert_eq!((r.metadata.id, r.metadata.response_code), (7, ResponseCode::NXDomain));
     }
