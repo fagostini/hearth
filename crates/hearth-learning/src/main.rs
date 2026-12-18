@@ -12,8 +12,13 @@
 //!   a child; the child practises the cards that are due (`hearth-agent --drill`), each card
 //!   moving through review boxes as it's answered right.
 //!
+//! - Earn: per child, every `per` minutes of learning earns `gives` minutes of screen time,
+//!   at most `cap` a day, paid through `Modules1.Credit` as learning is logged. 1:1 means
+//!   learning time doesn't eat into free time.
+//!
 //! Phone messages (JSON, v1): {"get":true}, {"add":{"user","text","minutes"}}, {"del":id},
-//! {"words":{"user","list","items":[[front,back],...]}}, {"droplist":{"user","list"}}.
+//! {"words":{"user","list","items":[[front,back],...]}}, {"droplist":{"user","list"}},
+//! {"earn":{"user","per","gives","cap"}} (per 0 = off).
 //! Every one is answered with {"state":{...}} (see `Ledger::state`), also sent whenever a
 //! child ticks a task off or an app reports.
 use anyhow::Context;
@@ -29,6 +34,8 @@ const ID: &str = "learning";
 /// Most reward one task may carry (hearthd also caps a Credit at an hour).
 const MAX_REWARD: u32 = 60;
 const MAX_CARDS: usize = 100;
+/// Most screen minutes learning may earn in a day (hearthd caps one Credit at an hour).
+const MAX_EARN: u32 = 60;
 /// Days until a card is due again after a right answer, by the box it moves into.
 const BOX_DAYS: [i64; 6] = [0, 1, 2, 4, 8, 16];
 
@@ -44,7 +51,9 @@ impl Ledger {
                  kind TEXT NOT NULL, minutes INTEGER NOT NULL, detail TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS card (id INTEGER PRIMARY KEY, user TEXT NOT NULL, list TEXT NOT NULL,
                  front TEXT NOT NULL, back TEXT NOT NULL, box INTEGER NOT NULL DEFAULT 0, due INTEGER NOT NULL,
-                 wrong INTEGER NOT NULL DEFAULT 0, UNIQUE (user, list, front));",
+                 wrong INTEGER NOT NULL DEFAULT 0, UNIQUE (user, list, front));
+             CREATE TABLE IF NOT EXISTS earn (user TEXT PRIMARY KEY, per INTEGER NOT NULL, gives INTEGER NOT NULL, cap INTEGER NOT NULL);
+             CREATE TABLE IF NOT EXISTS paid (at INTEGER NOT NULL, user TEXT NOT NULL, minutes INTEGER NOT NULL);",
         )?;
         Ok(Self(db))
     }
@@ -158,6 +167,53 @@ impl Ledger {
         Ok(Some((right, back)))
     }
 
+    fn set_earn(&self, user: &str, per: u32, gives: u32, cap: u32) -> anyhow::Result<()> {
+        let user = user.trim();
+        anyhow::ensure!(!user.is_empty() && user.len() <= 64, "bad user");
+        if per == 0 {
+            self.0.execute("DELETE FROM earn WHERE user = ?1", params![user])?;
+            return Ok(());
+        }
+        anyhow::ensure!(per <= 120 && (1..=60).contains(&gives) && (1..=MAX_EARN).contains(&cap), "earn rule out of range");
+        self.0.execute("INSERT OR REPLACE INTO earn (user, per, gives, cap) VALUES (?1, ?2, ?3, ?4)", params![user, per, gives, cap])?;
+        Ok(())
+    }
+
+    /// Screen minutes `user` has earned by learning since `day_start` and not been paid yet.
+    // ponytail: learning minutes come through Events1, which a child can call with any number;
+    // the daily cap is the guard, and every entry shows in the parent's log.
+    fn owed(&self, user: &str, day_start: i64) -> anyhow::Result<u32> {
+        let rule: Option<(u32, u32, u32)> =
+            self.0.query_row("SELECT per, gives, cap FROM earn WHERE user = ?1", params![user], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?;
+        let Some((per, gives, cap)) = rule else { return Ok(0) };
+        let learned: u32 = self.0.query_row("SELECT COALESCE(SUM(minutes), 0) FROM event WHERE user = ?1 AND at >= ?2", params![user, day_start], |r| r.get(0))?;
+        let earned = (learned / per * gives).min(cap);
+        Ok(earned.saturating_sub(self.paid(user, day_start)?))
+    }
+
+    fn paid(&self, user: &str, day_start: i64) -> anyhow::Result<u32> {
+        Ok(self.0.query_row("SELECT COALESCE(SUM(minutes), 0) FROM paid WHERE user = ?1 AND at >= ?2", params![user, day_start], |r| r.get(0))?)
+    }
+
+    fn pay(&self, user: &str, minutes: u32, now: i64) -> anyhow::Result<()> {
+        self.0.execute("INSERT INTO paid (at, user, minutes) VALUES (?1, ?2, ?3)", params![now, user, minutes])?;
+        self.0.execute("DELETE FROM paid WHERE at < ?1", params![now - 7 * 86400])?;
+        Ok(())
+    }
+
+    /// Each child's earn rule with what it paid today: {user: {per, gives, cap, today}}.
+    fn earn_state(&self, day_start: i64) -> anyhow::Result<serde_json::Map<String, Value>> {
+        let mut q = self.0.prepare("SELECT user, per, gives, cap FROM earn")?;
+        let rules: Vec<(String, u32, u32, u32)> = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<Result<_, _>>()?;
+        rules
+            .into_iter()
+            .map(|(u, per, gives, cap)| {
+                let today = self.paid(&u, day_start)?;
+                Ok((u, json!({ "per": per, "gives": gives, "cap": cap, "today": today })))
+            })
+            .collect()
+    }
+
     /// Per child and list: cards, how many are mastered (box 4+), due now, and stuck ones.
     fn drill_state(&self, now: i64) -> anyhow::Result<Vec<Value>> {
         let mut q = self.0.prepare(
@@ -186,7 +242,8 @@ impl Ledger {
         let mut q = self.0.prepare("SELECT user, SUM(minutes) FROM event WHERE at >= ?1 GROUP BY user")?;
         let minutes: serde_json::Map<String, Value> =
             q.query_map(params![day_start], |r| Ok((r.get::<_, String>(0)?, Value::from(r.get::<_, u32>(1)?))))?.collect::<Result<_, _>>()?;
-        Ok(json!({ "state": { "tasks": self.tasks(None, day_start)?, "log": log, "minutes": minutes, "drill": self.drill_state(now)? } }))
+        Ok(json!({ "state": { "tasks": self.tasks(None, day_start)?, "log": log, "minutes": minutes, "drill": self.drill_state(now)?,
+                               "earn": self.earn_state(day_start)? } }))
     }
 }
 
@@ -207,6 +264,7 @@ enum FromPhone {
     Del(i64),
     Words { user: String, list: String, items: Vec<(String, String)> },
     Droplist { user: String, list: String },
+    Earn { user: String, per: u32, gives: u32, cap: u32 },
 }
 
 type Shared = Arc<Mutex<Ledger>>;
@@ -215,6 +273,26 @@ type Shared = Arc<Mutex<Ledger>>;
 async fn daemon(bus: &Bus, method: &str, body: &(impl serde::Serialize + zbus::zvariant::DynamicType)) -> zbus::Result<()> {
     bus.call_method(Some("org.hearth.Daemon1"), "/org/hearth/Daemon1", Some("org.hearth.Modules1"), method, body).await?;
     Ok(())
+}
+
+/// Credit `user` with what learning earned and isn't paid yet. A failed Credit stays owed and
+/// is paid with the next learning logged.
+async fn pay_earned(bus: &Bus, ledger: &Shared, user: &str) {
+    let owed = ledger.lock().unwrap().owed(user, day_start());
+    let minutes = match owed {
+        Ok(0) => return,
+        Ok(m) => m,
+        Err(e) => return warn!("{e:#}: earnings not read"),
+    };
+    match daemon(bus, "Credit", &(ID, user, minutes * 60, format!("Learning: {minutes} more minutes"))).await {
+        Ok(()) => {
+            info!(user, minutes, "learning paid");
+            if let Err(e) = ledger.lock().unwrap().pay(user, minutes, now()) {
+                warn!("{e:#}: payment not recorded");
+            }
+        }
+        Err(e) => warn!(%e, "learning not credited"),
+    }
 }
 
 async fn send_state(bus: &Bus, ledger: &Shared) {
@@ -330,6 +408,7 @@ async fn main() -> anyhow::Result<()> {
                     Ok(FromPhone::Del(id)) => ledger.lock().unwrap().del(id),
                     Ok(FromPhone::Words { user, list, items }) => ledger.lock().unwrap().words(&user, &list, &items, now()),
                     Ok(FromPhone::Droplist { user, list }) => ledger.lock().unwrap().drop_list(&user, &list),
+                    Ok(FromPhone::Earn { user, per, gives, cap }) => ledger.lock().unwrap().set_earn(&user, per, gives, cap),
                     Err(e) => Err(e.into()),
                 };
                 if let Err(e) = res {
@@ -342,6 +421,7 @@ async fn main() -> anyhow::Result<()> {
                 if let Err(e) = ledger.lock().unwrap().log(now(), &user, &app, &kind, minutes, &detail) {
                     warn!("{e:#}: event not saved");
                 }
+                pay_earned(&bus, &ledger, &user).await;
                 send_state(&bus, &ledger).await;
             }
             _ => {}
@@ -431,5 +511,28 @@ mod tests {
         ));
         l.drop_list("mia", "Spelling 4").unwrap();
         assert_eq!(l.state(t, t).unwrap()["state"]["drill"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn earn_rule() {
+        let l = Ledger::open(":memory:").unwrap();
+        let (day, t) = (1_000_000, 1_000_100);
+        l.log(t, "mia", "hearth-drill", "drill", 25, "").unwrap();
+        assert_eq!(l.owed("mia", day).unwrap(), 0, "no rule, nothing earned");
+        assert!(l.set_earn("mia", 10, 5, 61).is_err());
+        l.set_earn("mia", 10, 5, 15).unwrap();
+        assert_eq!(l.owed("mia", day).unwrap(), 10, "25 min = 2 whole blocks of 10");
+        l.pay("mia", 10, t).unwrap();
+        assert_eq!(l.owed("mia", day).unwrap(), 0);
+        l.log(t, "mia", "reading", "reading", 200, "").unwrap();
+        assert_eq!(l.owed("mia", day).unwrap(), 5, "capped at 15 a day");
+        assert_eq!(l.owed("mia", day + 86400).unwrap(), 0, "a new day starts from zero");
+        assert_eq!(l.state(day, t).unwrap()["state"]["earn"]["mia"]["today"], 10);
+        l.set_earn("mia", 0, 0, 0).unwrap();
+        assert_eq!(l.owed("mia", day).unwrap(), 0, "off");
+        assert!(matches!(
+            serde_json::from_str::<FromPhone>(r#"{"earn":{"user":"mia","per":10,"gives":10,"cap":30}}"#).unwrap(),
+            FromPhone::Earn { .. }
+        ));
     }
 }

@@ -5,7 +5,7 @@ import '../main.dart';
 import '../modules.dart';
 import 'widgets.dart';
 
-/// The learning module's last state from the PC: {tasks, log, minutes, drill}.
+/// The learning module's last state from the PC: {tasks, log, minutes, drill, earn}.
 final learningState = ValueNotifier<Map<String, dynamic>?>(null);
 
 void onLearning(Hub hub, int v, Object? payload) {
@@ -51,6 +51,7 @@ class _LearningScreenState extends State<LearningScreen> {
     final log = (s['log'] as List? ?? const []).cast<Map>();
     final minutes = Map<String, dynamic>.from(s['minutes'] as Map? ?? const {});
     final drill = (s['drill'] as List? ?? const []).cast<Map>();
+    final earn = Map<String, dynamic>.from(s['earn'] as Map? ?? const {});
     final users = {...?hub?.rules.keys, ...tasks.map((t) => '${t['user']}')}.toList()..sort();
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -62,6 +63,17 @@ class _LearningScreenState extends State<LearningScreen> {
               children: [
                 Text(Hub.display(u), style: display(18, weight: 700)),
                 Text('${minutes[u] ?? 0} min learning today', style: body(13, color: C.muted)),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.savings_outlined),
+                  title: Text(switch (earn[u]) {
+                    final Map e => 'Every ${e['per']} min learning earns ${e['gives']} min, up to ${e['cap']} a day',
+                    _ => 'Learning earns no screen time',
+                  }),
+                  subtitle: earn[u] is Map ? Text('${(earn[u] as Map)['today']} min earned today') : null,
+                  trailing: const Icon(Icons.edit_outlined),
+                  onTap: () => _earn(u, earn[u] as Map?),
+                ),
                 const SizedBox(height: 8),
                 for (final t in tasks.where((t) => t['user'] == u))
                   ListTile(
@@ -119,6 +131,53 @@ class _LearningScreenState extends State<LearningScreen> {
         ],
       ],
     );
+  }
+
+  /// The earn rule: every `per` learning minutes earn `gives` screen minutes, `cap` a day.
+  Future<void> _earn(String user, Map? now) async {
+    var per = now?['per'] as int? ?? 10, gives = now?['gives'] as int? ?? 10, cap = now?['cap'] as int? ?? 30;
+    Widget chips(String label, List<int> values, int pick, void Function(int) set) => Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: body(13, color: C.muted)),
+        Wrap(
+          spacing: 6,
+          children: [
+            for (final v in values) ChoiceChip(label: Text('$v min'), selected: pick == v, onSelected: (_) => set(v)),
+          ],
+        ),
+      ],
+    );
+    final on = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, set) => AlertDialog(
+          title: Text('${Hub.display(user)} earns by learning'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              chips('Every', [10, 15, 20, 30], per, (v) => set(() => per = v)),
+              chips('of learning earns', [5, 10, 15, 30], gives, (v) => set(() => gives = v)),
+              chips('Up to, per day', [15, 30, 60], cap, (v) => set(() => cap = v)),
+              const SizedBox(height: 8),
+              Text(
+                'Learning is the drill, the reading log and learning apps. Reading minutes are typed by your child.',
+                style: body(12, color: C.muted),
+              ),
+            ],
+          ),
+          actions: [
+            if (now != null) TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Turn off')),
+            FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Save')),
+          ],
+        ),
+      ),
+    );
+    if (on == null) return;
+    _send({
+      'earn': {'user': user, 'per': on ? per : 0, 'gives': gives, 'cap': cap},
+    });
   }
 
   /// A word list: one card per line, "word" (spelling) or "question = answer"; or a times table.
