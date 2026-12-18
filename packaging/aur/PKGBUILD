@@ -7,7 +7,7 @@ pkgdesc="Parental controls for Linux family PCs, with a parent app for your phon
 arch=('x86_64' 'aarch64')
 url="https://github.com/fagostini/hearth"
 license=('GPL-3.0-only')
-depends=('gcc-libs' 'glibc' 'systemd')
+depends=('libgcc' 'glibc' 'systemd')
 makedepends=('cargo' 'git')
 options=('!lto')  # ring's C code fails to link with makepkg's LTO
 source=("git+https://github.com/fagostini/hearth.git#tag=v$pkgver")
@@ -28,7 +28,7 @@ build() {
 check() {
   cd "$pkgbase"
   export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
-  cargo test --frozen -p hearthd -p hearth-core -p hearth-learning -p hearth-network -p hearth-tutor
+  cargo test --frozen -p hearthd -p hearth-core -p relay-core -p hearth-learning -p hearth-network -p hearth-tutor
 }
 
 package_hearth() {
