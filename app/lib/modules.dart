@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart' show Widget;
 import 'hub.dart';
 import 'screens/learning.dart';
 import 'screens/network.dart';
+import 'screens/tutor.dart';
 
 class HearthModule {
   const HearthModule({
@@ -61,5 +62,14 @@ const List<HearthModule> modules = [
     package: 'hearth-network',
     onMessage: onNetwork,
     screen: NetworkScreen.new,
+  ),
+  HearthModule(
+    id: 'tutor',
+    cap: 'tutor.v1',
+    title: 'Tutor',
+    description: 'A tutor on a local model, limited to topics you choose; it explains instead of answering. You can read every conversation.',
+    package: 'hearth-tutor',
+    onMessage: onTutor,
+    screen: TutorScreen.new,
   ),
 ];

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Ask the tutor
+Comment=Help with your school topics, one step at a time
+Exec=hearth-agent --tutor
+Icon=help-browser
+Terminal=false
+Categories=Education;

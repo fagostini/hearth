@@ -30,6 +30,8 @@
 - **Asking for more time:** the child asks from the PC; the parent gets a notification on their phone and answers with one tap.
 - **Teen mode:** per child, the daily time and app limits only warn: the teen sets their own daily goal ("My screen time" → Set my goal) and gets one note when they reach it. Allowed hours and a parent's lock still apply, and the parent app shows totals only: no apps, site names or tamper alerts.
 - **Home network (optional `hearth-network` package):** the PC answers DNS for the home network, so a console, TV or school laptop (by MAC address) gets a child's web rules and a bedtime when its internet stops. Point your router's DHCP DNS server at the PC and let port 53 in through its firewall. DNS only: a device with its own DNS server set, or using IPv6 DNS, gets around it.
+- **Tutor (optional `hearth-tutor` package, needs [Ollama](https://ollama.com) on the PC):** a tutor on a local model, limited to the topics a parent sets per child. It explains step by step and asks back instead of giving answers; parents read every question and answer on the phone, and get a notification when a question looks worrying or off topic. Children open it as "Ask the tutor". The model is `llama3.2` unless `HEARTH_TUTOR_MODEL` says otherwise. It doesn't grade or assess children.
+- **AI chat oversight:** Today shows which AI chat services (ChatGPT, Character.AI, Gemini and others) each child used — names only, never what was said; the "AI chatbots" web category blocks them.
 - **Parent app (Android, and Linux desktop):** today's usage, a 7-day history, rules and requests, live from the PC. On a Linux desktop it pairs by typing the code that `hearthd setup` shows, and notifies while it's running (no wake-ups while closed).
 
 > [!NOTE]

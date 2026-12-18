@@ -33,6 +33,13 @@ trait Learning {
     fn answer(&self, id: i64, given: &str) -> zbus::Result<(bool, String)>;
 }
 
+/// The hearth-tutor module, when installed: a local model within the parent's topics.
+#[proxy(interface = "org.hearth.Tutor1", default_service = "org.hearth.Module.tutor", default_path = "/org/hearth/Tutor1")]
+trait Tutor {
+    fn topics(&self) -> zbus::Result<String>;
+    fn ask(&self, question: &str) -> zbus::Result<String>;
+}
+
 #[proxy(
     interface = "org.freedesktop.Notifications",
     default_service = "org.freedesktop.Notifications",
@@ -143,6 +150,7 @@ async fn main() -> zbus::Result<()> {
             dialog(&["--info", "--title", DRILL, "--text", &markup(&t)], &["--title", DRILL, "--msgbox", &t]);
             return Ok(());
         }
+        Some("--tutor") => return tutor().await,
         Some("--read") => {
             // hearth-agent --read <minutes> [book...]: the reading log, from a terminal.
             let minutes = args.get(2).and_then(|m| m.parse().ok()).unwrap_or(0);
@@ -338,6 +346,37 @@ async fn tasks() -> zbus::Result<()> {
 }
 
 const DRILL: &str = "Practise";
+const TUTOR: &str = "Ask the tutor";
+
+/// Ask, read the answer, ask again, until the child closes the window.
+async fn tutor() -> zbus::Result<()> {
+    let say = |t: &str| {
+        dialog(&["--info", "--title", TUTOR, "--width", "480", "--text", &markup(t)], &["--title", TUTOR, "--msgbox", t]);
+    };
+    let tutor = TutorProxy::new(&Connection::system().await?).await?;
+    let topics = match tutor.topics().await {
+        Ok(t) if !t.is_empty() => t,
+        Ok(_) => {
+            say("Your parent hasn't set up the tutor for you yet.");
+            return Ok(());
+        }
+        Err(e) => {
+            say(&format!("The tutor isn't set up on this PC ({e})."));
+            return Ok(());
+        }
+    };
+    let prompt = format!("Your topics: {topics}\nYour parents can read what you ask.\n\nWhat do you want to know?");
+    while let Some(q) = dialog(&["--entry", "--title", TUTOR, "--width", "480", "--text", &markup(&prompt)], &["--title", TUTOR, "--inputbox", &prompt]) {
+        if q.trim().is_empty() {
+            continue;
+        }
+        match tutor.ask(&q).await {
+            Ok(a) => say(&a),
+            Err(e) => say(&format!("The tutor couldn't answer: {e}")),
+        }
+    }
+    Ok(())
+}
 
 /// The child's drill: the cards due now, one dialog each. A spelling word is shown, then
 /// written from memory (look, cover, write, check). Returns the sentence to show at the end;
