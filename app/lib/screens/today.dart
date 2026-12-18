@@ -252,35 +252,39 @@ Future<void> _childSheet(BuildContext context, Hub h, Child c) async {
 
   await showModalBottomSheet<void>(
     context: context,
+    // Taller than the default 9/16 with several PCs and modules: let it grow, then scroll.
+    isScrollControlled: true,
     builder: (ctx) => SafeArea(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: Text(c.name, style: display(20, weight: 700)),
-          ),
-          c.parentLock
-              ? ListTile(
-                  leading: const Icon(Icons.lock_open),
-                  title: const Text('Unlock'),
-                  onTap: () => run(ctx, () => h.lock(c, false), 'Unlocking ${c.name}…'),
-                )
-              : ListTile(
-                  leading: const Icon(Icons.lock_outline),
-                  title: const Text('Lock for today'),
-                  subtitle: const Text('Until midnight, or until you unlock'),
-                  onTap: () => run(ctx, () => h.lock(c, true), 'Locking ${c.name}…'),
-                ),
-          for (final m in const [15, 30, 60])
-            ListTile(
-              leading: const Icon(Icons.more_time),
-              title: Text('Give ${hm(m)} more'),
-              onTap: () => run(ctx, () => h.grant(c, m), 'Giving ${c.name} ${hm(m)}…'),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(c.name, style: display(20, weight: 700)),
             ),
-          const SizedBox(height: 8),
-        ],
+            c.parentLock
+                ? ListTile(
+                    leading: const Icon(Icons.lock_open),
+                    title: const Text('Unlock'),
+                    onTap: () => run(ctx, () => h.lock(c, false), 'Unlocking ${c.name}…'),
+                  )
+                : ListTile(
+                    leading: const Icon(Icons.lock_outline),
+                    title: const Text('Lock for today'),
+                    subtitle: const Text('Until midnight, or until you unlock'),
+                    onTap: () => run(ctx, () => h.lock(c, true), 'Locking ${c.name}…'),
+                  ),
+            for (final m in const [15, 30, 60])
+              ListTile(
+                leading: const Icon(Icons.more_time),
+                title: Text('Give ${hm(m)} more'),
+                onTap: () => run(ctx, () => h.grant(c, m), 'Giving ${c.name} ${hm(m)}…'),
+              ),
+            const SizedBox(height: 8),
+          ],
+        ),
       ),
     ),
   );
@@ -294,129 +298,133 @@ Future<void> _pcSheet(BuildContext context) async {
   if (!context.mounted) return;
   await showModalBottomSheet<void>(
     context: context,
+    // Taller than the default 9/16 with several PCs and modules: let it grow, then scroll.
+    isScrollControlled: true,
     builder: (ctx) => SafeArea(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: Text(h?.name ?? 'Family PC', style: display(20, weight: 700)),
-          ),
-          // Several PCs (another home, a PC per child): which one is on screen.
-          if (hubs.length > 1)
-            for (final other in hubs.where((o) => o != h))
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(h?.name ?? 'Family PC', style: display(20, weight: 700)),
+            ),
+            // Several PCs (another home, a PC per child): which one is on screen.
+            if (hubs.length > 1)
+              for (final other in hubs.where((o) => o != h))
+                ListTile(
+                  leading: const Icon(Icons.computer_outlined),
+                  title: Text('Show ${other.name}'),
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    selectHub(other);
+                  },
+                ),
+            if (h?.problem case final p?)
               ListTile(
-                leading: const Icon(Icons.computer_outlined),
-                title: Text('Show ${other.name}'),
+                leading: const Icon(Icons.error_outline),
+                title: const Text('Last connection error'),
+                subtitle: Text(p, style: body(12, color: C.muted)),
+              ),
+            ListTile(
+              leading: const Icon(Icons.qr_code_scanner),
+              title: const Text('Pair again'),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PairScreen()));
+              },
+            ),
+            if (h != null && h.paired) ...[
+              ListTile(
+                leading: const Icon(Icons.add_to_queue_outlined),
+                title: const Text('Add another PC'),
+                subtitle: Text('Another home, or a PC of its own', style: body(12, color: C.muted)),
+                onTap: () async {
+                  Navigator.of(ctx).pop();
+                  final n = await Hub.another(hubs);
+                  if (!context.mounted) return;
+                  await Navigator.of(context).push(MaterialPageRoute(builder: (_) => PairScreen(target: n)));
+                  if (n.paired) {
+                    hubs.add(n);
+                    Push.adopt(n);
+                    selectHub(n);
+                  }
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.edit_outlined),
+                title: const Text('Rename this PC'),
                 onTap: () {
                   Navigator.of(ctx).pop();
-                  selectHub(other);
+                  _rename(context, h);
                 },
               ),
-          if (h?.problem case final p?)
-            ListTile(
-              leading: const Icon(Icons.error_outline),
-              title: const Text('Last connection error'),
-              subtitle: Text(p, style: body(12, color: C.muted)),
-            ),
-          ListTile(
-            leading: const Icon(Icons.qr_code_scanner),
-            title: const Text('Pair again'),
-            onTap: () {
-              Navigator.of(ctx).pop();
-              Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PairScreen()));
-            },
-          ),
-          if (h != null && h.paired) ...[
-            ListTile(
-              leading: const Icon(Icons.add_to_queue_outlined),
-              title: const Text('Add another PC'),
-              subtitle: Text('Another home, or a PC of its own', style: body(12, color: C.muted)),
-              onTap: () async {
-                Navigator.of(ctx).pop();
-                final n = await Hub.another(hubs);
-                if (!context.mounted) return;
-                await Navigator.of(context).push(MaterialPageRoute(builder: (_) => PairScreen(target: n)));
-                if (n.paired) {
-                  hubs.add(n);
-                  Push.adopt(n);
-                  selectHub(n);
-                }
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.edit_outlined),
-              title: const Text('Rename this PC'),
-              onTap: () {
-                Navigator.of(ctx).pop();
-                _rename(context, h);
-              },
-            ),
-            if (h != hubs.first)
-              ListTile(
-                leading: const Icon(Icons.link_off),
-                title: Text('Remove ${h.name} from this phone'),
-                onTap: () async {
-                  Navigator.of(ctx).pop();
-                  final sure = await showDialog<bool>(
-                    context: context,
-                    builder: (c) => AlertDialog(
-                      title: Text('Remove ${h.name}?'),
-                      content: const Text(
-                        'This phone stops seeing it. To pair it again, run hearthd setup on that PC. '
-                        'On the PC, sudo hearthd unpair removes this phone there too.',
+              if (h != hubs.first)
+                ListTile(
+                  leading: const Icon(Icons.link_off),
+                  title: Text('Remove ${h.name} from this phone'),
+                  onTap: () async {
+                    Navigator.of(ctx).pop();
+                    final sure = await showDialog<bool>(
+                      context: context,
+                      builder: (c) => AlertDialog(
+                        title: Text('Remove ${h.name}?'),
+                        content: const Text(
+                          'This phone stops seeing it. To pair it again, run hearthd setup on that PC. '
+                          'On the PC, sudo hearthd unpair removes this phone there too.',
+                        ),
+                        actions: [
+                          TextButton(onPressed: () => Navigator.of(c).pop(false), child: const Text('Cancel')),
+                          FilledButton(onPressed: () => Navigator.of(c).pop(true), child: const Text('Remove')),
+                        ],
                       ),
-                      actions: [
-                        TextButton(onPressed: () => Navigator.of(c).pop(false), child: const Text('Cancel')),
-                        FilledButton(onPressed: () => Navigator.of(c).pop(true), child: const Text('Remove')),
-                      ],
-                    ),
-                  );
-                  if (sure != true) return;
-                  hubs.remove(h);
-                  selectHub(hubs.first);
-                  h.forget();
-                },
-              ),
-          ],
-          if (h == null || h.pcProto >= 8)
-            ListTile(
-              leading: const Icon(Icons.history),
-              title: const Text('Activity'),
-              onTap: () {
-                Navigator.of(ctx).pop();
-                Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ActivityScreen()));
-              },
-            ),
-          if (modules.isNotEmpty)
-            ListTile(
-              leading: const Icon(Icons.extension_outlined),
-              title: const Text('Modules'),
-              onTap: () {
-                Navigator.of(ctx).pop();
-                Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ModulesScreen()));
-              },
-            ),
-          if (ds.isNotEmpty && h != null) ...[
-            const Divider(),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-              child: Text('Notifications while Hearth is closed, through:', style: body(13, color: C.muted)),
-            ),
-            for (final d in ds)
+                    );
+                    if (sure != true) return;
+                    hubs.remove(h);
+                    selectHub(hubs.first);
+                    h.forget();
+                  },
+                ),
+            ],
+            if (h == null || h.pcProto >= 8)
               ListTile(
-                leading: Icon(d == cur ? Icons.radio_button_checked : Icons.radio_button_unchecked),
-                title: Text(Push.label(d)),
-                subtitle: Text(d, style: body(12, color: C.muted)),
-                onTap: () async {
+                leading: const Icon(Icons.history),
+                title: const Text('Activity'),
+                onTap: () {
                   Navigator.of(ctx).pop();
-                  if (d != cur) await Push.use(h, d);
+                  Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ActivityScreen()));
                 },
               ),
+            if (modules.isNotEmpty)
+              ListTile(
+                leading: const Icon(Icons.extension_outlined),
+                title: const Text('Modules'),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ModulesScreen()));
+                },
+              ),
+            if (ds.isNotEmpty && h != null) ...[
+              const Divider(),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                child: Text('Notifications while Hearth is closed, through:', style: body(13, color: C.muted)),
+              ),
+              for (final d in ds)
+                ListTile(
+                  leading: Icon(d == cur ? Icons.radio_button_checked : Icons.radio_button_unchecked),
+                  title: Text(Push.label(d)),
+                  subtitle: Text(d, style: body(12, color: C.muted)),
+                  onTap: () async {
+                    Navigator.of(ctx).pop();
+                    if (d != cur) await Push.use(h, d);
+                  },
+                ),
+            ],
+            const SizedBox(height: 8),
           ],
-          const SizedBox(height: 8),
-        ],
+        ),
       ),
     ),
   );

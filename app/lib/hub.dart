@@ -293,6 +293,9 @@ class Hub extends ChangeNotifier {
     }
   }
 
+  /// The last status's children, to redraw the cards when rules arrive.
+  List<rust.Kid> _kids = const [];
+
   void _on(rust.Msg m) {
     switch (m) {
       case rust.Msg_Status(:final children):
@@ -300,7 +303,8 @@ class Hub extends ChangeNotifier {
           debugPrint('hearth: first status after ${DateTime.now().difference(_started).inMilliseconds} ms');
         }
         _statusUsers = [for (final k in children) k.user];
-        this.children = [for (final k in children) _child(paletteFor(k.user), k)];
+        _kids = children;
+        this.children = [for (final k in children) _child(paletteFor(k.user), k, rule: rules[k.user])];
         _statusAt = DateTime.now();
         problem = null;
         // Keep open requests in step: today's usage and lock state, and drop yesterday's (the PC
@@ -338,6 +342,10 @@ class Hub extends ChangeNotifier {
         for (final r in children) {
           rules[r.user] = r;
           unconfirmed.remove(r.user);
+        }
+        // The cards show the day's allowance from the rules (see _child).
+        if (this.children != null) {
+          this.children = [for (final k in _kids) _child(paletteFor(k.user), k, rule: rules[k.user])];
         }
       case rust.Msg_Notice(:final text):
         notice = text;
@@ -461,12 +469,20 @@ class Hub extends ChangeNotifier {
     return at.year == now.year && at.month == now.month && at.day == now.day;
   }
 
-  static Child _child((Color, Color, Color) p, rust.Kid? k, {String? name}) {
+  static Child _child((Color, Color, Color) p, rust.Kid? k, {String? name, rust.Rules? rule}) {
     final used = (k?.usedS.toInt() ?? 0) ~/ 60;
     final leftS = k?.leftS.toInt() ?? -1;
     // leftS < 0: the PC has no rule for this child yet. A limit of 0 is "no time at all".
     final unlimited = leftS < 0;
-    final limit = unlimited ? 0 : used + (leftS + 59) ~/ 60;
+    // Outside allowed hours or locked by a parent, nothing is left, but the day's allowance
+    // still is what it is ("0 min of 1 h 45", not "0 min of 0 min").
+    // ponytail: school/weekend minutes only; per-weekday overrides and extra time not added.
+    final day = rule == null
+        ? 0
+        : (DateTime.now().weekday >= DateTime.saturday ? rule.weekendMinutes : rule.schoolMinutes);
+    final limit = unlimited
+        ? 0
+        : max(used + (leftS + 59) ~/ 60, (k?.hours ?? false) || (k?.parent ?? false) ? day : 0);
     final over = k?.over ?? false;
     final parent = k?.parent ?? false;
     return Child(
