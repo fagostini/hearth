@@ -167,6 +167,26 @@ class Push {
     // Answered elsewhere or gone: Today shows what's left.
   }
 
+  /// A plain notification on the 'learning' channel (the weekly digest).
+  static Future<void> learning(String title, String text) async {
+    if (!_ready) return;
+    await _notes.show(
+      id: title.hashCode,
+      title: title,
+      body: text,
+      notificationDetails: NotificationDetails(
+        android: AndroidNotificationDetails(
+          'learning',
+          'Learning',
+          channelDescription: 'The weekly learning summary',
+          styleInformation: BigTextStyleInformation(text),
+          icon: 'ic_stat_hearth',
+          color: const Color(0xFFE8622C),
+        ),
+      ),
+    );
+  }
+
   /// Take an answered request's notification away.
   static Future<void> dismiss(String id) async {
     if (_ready) await _notes.cancel(id: id.hashCode);

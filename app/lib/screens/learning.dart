@@ -3,15 +3,33 @@ import 'package:material_ui/material_ui.dart';
 import '../hub.dart';
 import '../main.dart';
 import '../modules.dart';
+import '../push.dart';
 import 'widgets.dart';
 
-/// The learning module's last state from the PC: {tasks, log, minutes, drill, earn}.
+/// The learning module's last state from the PC: {tasks, log, minutes, drill, earn, week}.
 final learningState = ValueNotifier<Map<String, dynamic>?>(null);
 
 void onLearning(Hub hub, int v, Object? payload) {
   if (payload is Map && payload['state'] is Map) {
     learningState.value = Map<String, dynamic>.from(payload['state'] as Map);
   }
+  if (payload is Map && payload['digest'] is List) {
+    final lines = [
+      for (final w in (payload['digest'] as List).cast<Map>()) '${Hub.display('${w['user']}')}: ${weekText(w)}',
+    ];
+    Push.learning('Learning this week', lines.join('\n'));
+  }
+}
+
+/// One child's last 7 days: "95 min learning (40 reading) · 3 tasks done · 14 of 20 words known · stuck on 7 × 8".
+String weekText(Map w) {
+  final stuck = (w['stuck'] as List? ?? const []);
+  return [
+    '${w['minutes']} min learning${(w['reading'] as int? ?? 0) > 0 ? ' (${w['reading']} reading)' : ''}',
+    if ((w['tasks'] as int? ?? 0) > 0) '${w['tasks']} ${w['tasks'] == 1 ? 'task' : 'tasks'} done',
+    if ((w['cards'] as int? ?? 0) > 0) '${w['known']} of ${w['cards']} words known',
+    if (stuck.isNotEmpty) 'stuck on ${stuck.join(', ')}',
+  ].join(' · ');
 }
 
 /// Family PC → Modules → Learning: homework tasks per child (with a reward in minutes), word
@@ -52,6 +70,7 @@ class _LearningScreenState extends State<LearningScreen> {
     final minutes = Map<String, dynamic>.from(s['minutes'] as Map? ?? const {});
     final drill = (s['drill'] as List? ?? const []).cast<Map>();
     final earn = Map<String, dynamic>.from(s['earn'] as Map? ?? const {});
+    final week = {for (final w in (s['week'] as List? ?? const []).cast<Map>()) '${w['user']}': w};
     final users = {...?hub?.rules.keys, ...tasks.map((t) => '${t['user']}')}.toList()..sort();
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -63,6 +82,7 @@ class _LearningScreenState extends State<LearningScreen> {
               children: [
                 Text(Hub.display(u), style: display(18, weight: 700)),
                 Text('${minutes[u] ?? 0} min learning today', style: body(13, color: C.muted)),
+                if (week[u] != null) Text('This week: ${weekText(week[u]!)}', style: body(13, color: C.muted)),
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   leading: const Icon(Icons.savings_outlined),

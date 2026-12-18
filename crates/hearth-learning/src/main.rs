@@ -16,6 +16,10 @@
 //!   at most `cap` a day, paid through `Modules1.Credit` as learning is logged. 1:1 means
 //!   learning time doesn't eat into free time.
 //!
+//! - Week: each child's last 7 days (learning minutes, tasks done, words known, stuck words)
+//!   is part of the state, and sent once a week (Sunday evening) as {"digest":[...]} for
+//!   the phone to show as a notification.
+//!
 //! Phone messages (JSON, v1): {"get":true}, {"add":{"user","text","minutes"}}, {"del":id},
 //! {"words":{"user","list","items":[[front,back],...]}}, {"droplist":{"user","list"}},
 //! {"earn":{"user","per","gives","cap"}} (per 0 = off).
@@ -53,7 +57,8 @@ impl Ledger {
                  front TEXT NOT NULL, back TEXT NOT NULL, box INTEGER NOT NULL DEFAULT 0, due INTEGER NOT NULL,
                  wrong INTEGER NOT NULL DEFAULT 0, UNIQUE (user, list, front));
              CREATE TABLE IF NOT EXISTS earn (user TEXT PRIMARY KEY, per INTEGER NOT NULL, gives INTEGER NOT NULL, cap INTEGER NOT NULL);
-             CREATE TABLE IF NOT EXISTS paid (at INTEGER NOT NULL, user TEXT NOT NULL, minutes INTEGER NOT NULL);",
+             CREATE TABLE IF NOT EXISTS paid (at INTEGER NOT NULL, user TEXT NOT NULL, minutes INTEGER NOT NULL);
+             CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);",
         )?;
         Ok(Self(db))
     }
@@ -214,6 +219,43 @@ impl Ledger {
             .collect()
     }
 
+    /// Each child's learning since `since`: [{user, minutes, reading, tasks, known, cards, stuck}].
+    fn week(&self, since: i64) -> anyhow::Result<Vec<Value>> {
+        let mut q = self.0.prepare(
+            "SELECT u.user,
+                (SELECT COALESCE(SUM(minutes), 0) FROM event WHERE user = u.user AND at >= ?1),
+                (SELECT COALESCE(SUM(minutes), 0) FROM event WHERE user = u.user AND at >= ?1 AND kind = 'reading'),
+                (SELECT COUNT(*) FROM task WHERE user = u.user AND done_at >= ?1),
+                (SELECT COUNT(*) FROM card WHERE user = u.user AND box >= 4),
+                (SELECT COUNT(*) FROM card WHERE user = u.user),
+                (SELECT COALESCE(GROUP_CONCAT(front, char(10)), '') FROM
+                    (SELECT front FROM card WHERE user = u.user AND wrong >= 3 AND box < 2 ORDER BY wrong DESC LIMIT 5))
+             FROM (SELECT user FROM event UNION SELECT user FROM task UNION SELECT user FROM card) u ORDER BY u.user",
+        )?;
+        let rows = q.query_map(params![since], |r| {
+            let stuck: String = r.get(6)?;
+            Ok(json!({ "user": r.get::<_, String>(0)?, "minutes": r.get::<_, u32>(1)?, "reading": r.get::<_, u32>(2)?,
+                       "tasks": r.get::<_, u32>(3)?, "known": r.get::<_, u32>(4)?, "cards": r.get::<_, u32>(5)?,
+                       "stuck": stuck.lines().collect::<Vec<_>>() }))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// True once per ISO week, from Sunday 18:00 local: time for the weekly digest.
+    fn digest_due(&self, now: chrono::DateTime<chrono::Local>) -> anyhow::Result<bool> {
+        use chrono::{Datelike, Timelike};
+        if now.weekday() != chrono::Weekday::Sun || now.hour() < 18 {
+            return Ok(false);
+        }
+        let week = format!("{:?}", now.iso_week());
+        let sent: Option<String> = self.0.query_row("SELECT v FROM meta WHERE k = 'digest'", [], |r| r.get(0)).optional()?;
+        if sent.as_deref() == Some(&week) {
+            return Ok(false);
+        }
+        self.0.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('digest', ?1)", params![week])?;
+        Ok(true)
+    }
+
     /// Per child and list: cards, how many are mastered (box 4+), due now, and stuck ones.
     fn drill_state(&self, now: i64) -> anyhow::Result<Vec<Value>> {
         let mut q = self.0.prepare(
@@ -243,7 +285,7 @@ impl Ledger {
         let minutes: serde_json::Map<String, Value> =
             q.query_map(params![day_start], |r| Ok((r.get::<_, String>(0)?, Value::from(r.get::<_, u32>(1)?))))?.collect::<Result<_, _>>()?;
         Ok(json!({ "state": { "tasks": self.tasks(None, day_start)?, "log": log, "minutes": minutes, "drill": self.drill_state(now)?,
-                               "earn": self.earn_state(day_start)? } }))
+                               "earn": self.earn_state(day_start)?, "week": self.week(day_start - 6 * 86400)? } }))
     }
 }
 
@@ -292,6 +334,28 @@ async fn pay_earned(bus: &Bus, ledger: &Shared, user: &str) {
             }
         }
         Err(e) => warn!(%e, "learning not credited"),
+    }
+}
+
+/// Sunday evening, once: the week for every child, as a notification on the phones.
+// ponytail: checked hourly; a PC that's off all Sunday evening skips that week's digest.
+async fn send_digest(bus: &Bus, ledger: &Shared) {
+    let week = {
+        let l = ledger.lock().unwrap();
+        match l.digest_due(chrono::Local::now()) {
+            Ok(true) => l.week(day_start() - 6 * 86400),
+            Ok(false) => return,
+            Err(e) => Err(e),
+        }
+    };
+    match week {
+        Ok(w) if !w.is_empty() => {
+            if let Err(e) = daemon(bus, "Send", &(ID, json!({ "digest": w }).to_string())).await {
+                warn!(%e, "weekly digest not sent");
+            }
+        }
+        Ok(_) => {}
+        Err(e) => warn!("{e:#}: weekly digest not read"),
     }
 }
 
@@ -384,11 +448,19 @@ async fn main() -> anyhow::Result<()> {
         .build()
         .await?;
     info!("hearth-learning running");
+    let mut hourly = tokio::time::interval(std::time::Duration::from_secs(3600));
     send_state(&bus, &ledger).await; // the phones may have missed changes while it was off
 
     let dbus = fdo::DBusProxy::new(&bus).await?;
     let mut stream = zbus::MessageStream::from(&bus);
-    while let Some(msg) = stream.next().await {
+    loop {
+        let msg = tokio::select! {
+            m = stream.next() => match m { Some(m) => m, None => break },
+            _ = hourly.tick() => {
+                send_digest(&bus, &ledger).await;
+                continue;
+            }
+        };
         let Ok(msg) = msg else { continue };
         let hdr = msg.header();
         if hdr.message_type() != zbus::message::Type::Signal || hdr.interface().map(|i| i.as_str()) != Some("org.hearth.Module1") {
@@ -511,6 +583,34 @@ mod tests {
         ));
         l.drop_list("mia", "Spelling 4").unwrap();
         assert_eq!(l.state(t, t).unwrap()["state"]["drill"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn week_and_digest() {
+        use chrono::TimeZone;
+        let l = Ledger::open(":memory:").unwrap();
+        let t = 1_000_000;
+        l.log(t, "mia", "reading", "reading", 20, "").unwrap();
+        l.log(t, "mia", "hearth-drill", "drill", 5, "").unwrap();
+        l.log(t - 8 * 86400, "mia", "reading", "reading", 99, "last week").unwrap();
+        l.add("mia", "Spelling", 0, t).unwrap();
+        let id = l.tasks(Some("mia"), 0).unwrap()[0]["id"].as_i64().unwrap();
+        l.done(id, "mia", t).unwrap();
+        l.words("leo", "Times 7", &[("7 × 8".into(), "56".into())], t).unwrap();
+        let c = l.due("leo", t).unwrap()[0]["id"].as_i64().unwrap();
+        for _ in 0..3 {
+            l.answer(c, "leo", "54", t).unwrap();
+        }
+        let w = l.week(t - 6 * 86400).unwrap();
+        assert_eq!(w.len(), 2);
+        assert_eq!(w[1], json!({"user": "mia", "minutes": 25, "reading": 20, "tasks": 1, "known": 0, "cards": 0, "stuck": []}));
+        assert_eq!(w[0]["stuck"], json!(["7 × 8"]));
+
+        let sun = chrono::Local.with_ymd_and_hms(2026, 12, 20, 18, 30, 0).unwrap();
+        assert!(!l.digest_due(sun - chrono::Duration::hours(1)).unwrap(), "not before 18:00");
+        assert!(l.digest_due(sun).unwrap());
+        assert!(!l.digest_due(sun + chrono::Duration::hours(1)).unwrap(), "once a week");
+        assert!(l.digest_due(sun + chrono::Duration::days(7)).unwrap(), "next week again");
     }
 
     #[test]
