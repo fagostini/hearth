@@ -1,5 +1,7 @@
 //! hearth-agent: runs in the child's desktop session and shows warnings as desktop
 //! notifications. Holds no rules and enforces nothing: killing it changes nothing.
+//! It also reports time in known learning apps (GCompris, KTouch, ...) to Events1, for the
+//! learning module, without patching those apps.
 use std::{collections::HashMap, time::Duration};
 use zbus::{proxy, Connection, Variant as Value};
 
@@ -55,6 +57,49 @@ trait Notifications {
 
 /// Minutes asked for by the notification button.
 const ASK_MINUTES: u32 = 15;
+
+/// Learning apps reported to Events1 while they run: (app id, process name). Matched by the
+/// id in the process's cgroup (Flatpak and menu launches), or by name (a terminal start).
+const LEARNING_APPS: [(&str, &str); 9] = [
+    ("org.kde.gcompris", "gcompris-qt"),
+    ("org.kde.ktouch", "ktouch"),
+    ("org.tuxpaint.Tuxpaint", "tuxpaint"),
+    ("org.kde.kturtle", "kturtle"),
+    ("org.kde.kwordquiz", "kwordquiz"),
+    ("org.kde.kgeography", "kgeography"),
+    ("org.kde.klettres", "klettres"),
+    ("org.kde.khangman", "khangman"),
+    ("org.kde.kanagram", "kanagram"),
+];
+
+/// Ticks (15 s) of an app running per report: 5 minutes.
+const REPORT_TICKS: u32 = 20;
+
+fn learning_app(cgroup: &str, comm: &str) -> Option<&'static str> {
+    let in_cgroup = |id: &str| ['-', '@', '.'].iter().any(|end| cgroup.contains(&format!("-{id}{end}")));
+    LEARNING_APPS.iter().find(|(id, name)| in_cgroup(id) || comm.trim() == *name).map(|(id, _)| *id)
+}
+
+/// Learning apps running as this user, once each.
+fn running_learning_apps() -> Vec<&'static str> {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(me) = std::fs::metadata("/proc/self").map(|m| m.uid()) else { return vec![] };
+    let mut found: Vec<&str> = std::fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().bytes().all(|b| b.is_ascii_digit()))
+        .filter(|e| e.metadata().is_ok_and(|m| m.uid() == me))
+        .filter_map(|e| {
+            let cgroup = std::fs::read_to_string(e.path().join("cgroup")).unwrap_or_default();
+            let comm = std::fs::read_to_string(e.path().join("comm")).unwrap_or_default();
+            learning_app(&cgroup, &comm)
+        })
+        .collect();
+    found.sort();
+    found.dedup();
+    found
+}
 
 /// Warn when time left first drops to or below these (seconds).
 const THRESHOLDS: [i64; 3] = [600, 300, 60];
@@ -128,6 +173,7 @@ async fn main() -> zbus::Result<()> {
     let mut ours: Vec<u32> = Vec::new();
 
     let (mut prev, mut greeted, mut answered) = (i64::MAX, false, String::new());
+    let mut practice: HashMap<&str, u32> = HashMap::new();
     loop {
         // Reconnect each round: hearthd may restart. ponytail: poll every 15 s (the
         // daemon's own tick); a PropertiesChanged signal if this ever matters.
@@ -160,6 +206,21 @@ async fn main() -> zbus::Result<()> {
             }
             Ok(_) => {} // no rule for this user
             Err(e) => eprintln!("hearthd: {e}"),
+        }
+        // ponytail: an open learning app counts, used or not; the learning module's daily
+        // earn cap bounds what that's worth. App-specific scores (KTouch's stats) if needed.
+        if greeted {
+            for app in running_learning_apps() {
+                let n = practice.entry(app).or_default();
+                *n += 1;
+                if *n >= REPORT_TICKS {
+                    *n = 0;
+                    let report = async { EventsProxy::new(&Connection::system().await?).await?.report(app, "practice", 5, "").await };
+                    if let Err(e) = report.await {
+                        eprintln!("hearthd: {app} not reported: {e}");
+                    }
+                }
+            }
         }
         // Wait 15 s, or less if a notification button is pressed.
         let tick = tokio::time::sleep(Duration::from_secs(15));
@@ -406,5 +467,11 @@ mod tests {
         assert_eq!(mins(59), "1 minute");
         assert_eq!(mins(61), "2 minutes");
         assert_eq!(markup("<b>Tom & Jerry</b>"), "&lt;b&gt;Tom &amp; Jerry&lt;/b&gt;");
+        let cg = "0::/user.slice/user-1001.slice/user@1001.service/app.slice/app-flatpak-org.kde.gcompris-4242.scope\n";
+        assert_eq!(learning_app(cg, "gcompris-qt\n"), Some("org.kde.gcompris"));
+        assert_eq!(learning_app("0::/user.slice/.../app-org.kde.ktouch@abc.service\n", "QSGRenderThread"), Some("org.kde.ktouch"));
+        assert_eq!(learning_app("0::/user.slice/.../vte-spawn-1.scope", "tuxpaint\n"), Some("org.tuxpaint.Tuxpaint"));
+        assert_eq!(learning_app("0::/.../app-flatpak-org.kde.gcompris_fake-1.scope", "sh"), None);
+        assert_eq!(learning_app("0::/.../app-org.mozilla.firefox@x.service", "firefox"), None);
     }
 }

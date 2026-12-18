@@ -274,7 +274,11 @@ impl Ledger {
 
     /// Everything the phone shows: tasks, today's learning log, minutes per child today, drill lists.
     fn state(&self, day_start: i64, now: i64) -> anyhow::Result<Value> {
-        let mut q = self.0.prepare("SELECT at, user, app, kind, minutes, detail FROM event WHERE at >= ?1 ORDER BY at DESC LIMIT 50")?;
+        // one line per app and detail: the agent reports a running learning app every 5 minutes
+        let mut q = self.0.prepare(
+            "SELECT MAX(at) AS last, user, app, kind, SUM(minutes), detail FROM event WHERE at >= ?1
+             GROUP BY user, app, kind, detail ORDER BY last DESC LIMIT 50",
+        )?;
         let log: Vec<Value> = q
             .query_map(params![day_start], |r| {
                 Ok(json!({ "at": r.get::<_, i64>(0)?, "user": r.get::<_, String>(1)?, "app": r.get::<_, String>(2)?,
@@ -525,11 +529,13 @@ mod tests {
         assert_eq!(l.tasks(Some("mia"), t + 86400).unwrap().len(), 1, "gone the next day");
 
         l.log(t, "mia", "reading", "reading", 20, "The Hobbit").unwrap();
-        l.log(t, "mia", "org.kde.gcompris", "practice", 10, "make-ten").unwrap();
+        l.log(t, "mia", "org.kde.gcompris", "practice", 5, "").unwrap();
+        l.log(t, "mia", "org.kde.gcompris", "practice", 5, "").unwrap();
         l.log(day - 1, "mia", "reading", "reading", 30, "yesterday").unwrap();
         let s = l.state(day, t).unwrap();
         assert_eq!(s["state"]["minutes"]["mia"], 30);
         assert_eq!(s["state"]["log"].as_array().unwrap().len(), 2);
+        assert!(s["state"]["log"].as_array().unwrap().iter().any(|e| e["app"] == "org.kde.gcompris" && e["minutes"] == 10), "5-minute reports add up");
         assert_eq!(s["state"]["tasks"].as_array().unwrap().len(), 3);
 
         assert!(matches!(serde_json::from_str::<FromPhone>(r#"{"add":{"user":"mia","text":"x","minutes":5}}"#).unwrap(), FromPhone::Add { .. }));
