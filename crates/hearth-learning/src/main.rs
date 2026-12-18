@@ -8,7 +8,12 @@
 //! - Practice reported through org.hearth.Events1 (learning apps, and the reading log:
 //!   `hearth-agent --read`) is kept as the learning log, with minutes per child per day.
 //!
-//! Phone messages (JSON, v1): {"get":true}, {"add":{"user","text","minutes"}}, {"del":id}.
+//! - Drill: parents send word lists (spelling words, vocabulary pairs, a times table) for
+//!   a child; the child practises the cards that are due (`hearth-agent --drill`), each card
+//!   moving through review boxes as it's answered right.
+//!
+//! Phone messages (JSON, v1): {"get":true}, {"add":{"user","text","minutes"}}, {"del":id},
+//! {"words":{"user","list","items":[[front,back],...]}}, {"droplist":{"user","list"}}.
 //! Every one is answered with {"state":{...}} (see `Ledger::state`), also sent whenever a
 //! child ticks a task off or an app reports.
 use anyhow::Context;
@@ -23,6 +28,9 @@ use zbus::{Connection as Bus, fdo, interface, message::Header};
 const ID: &str = "learning";
 /// Most reward one task may carry (hearthd also caps a Credit at an hour).
 const MAX_REWARD: u32 = 60;
+const MAX_CARDS: usize = 100;
+/// Days until a card is due again after a right answer, by the box it moves into.
+const BOX_DAYS: [i64; 6] = [0, 1, 2, 4, 8, 16];
 
 struct Ledger(Connection);
 
@@ -33,7 +41,10 @@ impl Ledger {
             "CREATE TABLE IF NOT EXISTS task (id INTEGER PRIMARY KEY, user TEXT NOT NULL, text TEXT NOT NULL,
                  minutes INTEGER NOT NULL, created INTEGER NOT NULL, done_at INTEGER);
              CREATE TABLE IF NOT EXISTS event (at INTEGER NOT NULL, user TEXT NOT NULL, app TEXT NOT NULL,
-                 kind TEXT NOT NULL, minutes INTEGER NOT NULL, detail TEXT NOT NULL);",
+                 kind TEXT NOT NULL, minutes INTEGER NOT NULL, detail TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS card (id INTEGER PRIMARY KEY, user TEXT NOT NULL, list TEXT NOT NULL,
+                 front TEXT NOT NULL, back TEXT NOT NULL, box INTEGER NOT NULL DEFAULT 0, due INTEGER NOT NULL,
+                 wrong INTEGER NOT NULL DEFAULT 0, UNIQUE (user, list, front));",
         )?;
         Ok(Self(db))
     }
@@ -91,8 +102,80 @@ impl Ledger {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// Everything the phone shows: tasks, today's learning log, minutes per child today.
-    fn state(&self, day_start: i64) -> anyhow::Result<Value> {
+    /// Add cards to a child's list. `back` empty = a spelling word (the answer is the word).
+    /// Cards already in the list keep their progress.
+    fn words(&self, user: &str, list: &str, items: &[(String, String)], now: i64) -> anyhow::Result<()> {
+        let (user, list) = (user.trim(), list.trim());
+        anyhow::ensure!(!user.is_empty() && user.len() <= 64, "bad user");
+        anyhow::ensure!(!list.is_empty() && list.chars().count() <= 60, "a list name is 1-60 characters");
+        anyhow::ensure!(!items.is_empty() && items.len() <= MAX_CARDS, "a list has 1-{MAX_CARDS} cards");
+        for (front, back) in items {
+            let (front, back) = (front.trim(), back.trim());
+            let back = if back.is_empty() { front } else { back };
+            anyhow::ensure!(!front.is_empty() && front.chars().count() <= 60 && back.chars().count() <= 60, "a card is 1-60 characters");
+            self.0.execute(
+                "INSERT OR IGNORE INTO card (user, list, front, back, due) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![user, list, front, back, now],
+            )?;
+        }
+        Ok(())
+    }
+
+    fn drop_list(&self, user: &str, list: &str) -> anyhow::Result<()> {
+        self.0.execute("DELETE FROM card WHERE user = ?1 AND list = ?2", params![user, list])?;
+        Ok(())
+    }
+
+    /// Up to 10 of `user`'s cards due now, least known first: [{id, list, prompt, look}].
+    /// `look` = a spelling word: shown, hidden, then written from memory.
+    fn due(&self, user: &str, now: i64) -> anyhow::Result<Vec<Value>> {
+        let mut q = self.0.prepare("SELECT id, list, front, front = back FROM card WHERE user = ?1 AND due <= ?2 ORDER BY box, due, id LIMIT 10")?;
+        let rows = q.query_map(params![user, now], |r| {
+            Ok(json!({ "id": r.get::<_, i64>(0)?, "list": r.get::<_, String>(1)?, "prompt": r.get::<_, String>(2)?, "look": r.get::<_, bool>(3)? }))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Check an answer to one of `user`'s cards and move it between boxes: right = up one box,
+    /// back in `BOX_DAYS[box]` days; wrong = box 0, due again now. Returns (right, the answer).
+    // ponytail: Leitner boxes, not FSRS; a kid's word list lives a few weeks. fsrs-rs if lists stay for months.
+    fn answer(&self, id: i64, user: &str, given: &str, now: i64) -> anyhow::Result<Option<(bool, String)>> {
+        let card: Option<(String, u32)> = self
+            .0
+            .query_row("SELECT back, box FROM card WHERE id = ?1 AND user = ?2", params![id, user], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?;
+        let Some((back, bx)) = card else { return Ok(None) };
+        let norm = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+        let right = norm(given) == norm(&back);
+        if right {
+            let bx = (bx as usize + 1).min(BOX_DAYS.len() - 1);
+            // an hour early, so "tomorrow" means tomorrow's practice whatever the time of day
+            let due = now + BOX_DAYS[bx] * 86400 - 3600;
+            self.0.execute("UPDATE card SET box = ?1, due = ?2 WHERE id = ?3", params![bx as u32, due, id])?;
+        } else {
+            self.0.execute("UPDATE card SET box = 0, due = ?1, wrong = wrong + 1 WHERE id = ?2", params![now, id])?;
+        }
+        Ok(Some((right, back)))
+    }
+
+    /// Per child and list: cards, how many are mastered (box 4+), due now, and stuck ones.
+    fn drill_state(&self, now: i64) -> anyhow::Result<Vec<Value>> {
+        let mut q = self.0.prepare(
+            "SELECT user, list, COUNT(*), SUM(box >= 4), SUM(due <= ?1),
+                    COALESCE(GROUP_CONCAT(CASE WHEN wrong >= 3 AND box < 2 THEN front END, char(10)), '')
+             FROM card GROUP BY user, list ORDER BY user, list",
+        )?;
+        let rows = q.query_map(params![now], |r| {
+            let stuck: String = r.get(5)?;
+            Ok(json!({ "user": r.get::<_, String>(0)?, "list": r.get::<_, String>(1)?, "cards": r.get::<_, u32>(2)?,
+                       "mastered": r.get::<_, u32>(3)?, "due": r.get::<_, u32>(4)?,
+                       "stuck": stuck.lines().collect::<Vec<_>>() }))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Everything the phone shows: tasks, today's learning log, minutes per child today, drill lists.
+    fn state(&self, day_start: i64, now: i64) -> anyhow::Result<Value> {
         let mut q = self.0.prepare("SELECT at, user, app, kind, minutes, detail FROM event WHERE at >= ?1 ORDER BY at DESC LIMIT 50")?;
         let log: Vec<Value> = q
             .query_map(params![day_start], |r| {
@@ -103,7 +186,7 @@ impl Ledger {
         let mut q = self.0.prepare("SELECT user, SUM(minutes) FROM event WHERE at >= ?1 GROUP BY user")?;
         let minutes: serde_json::Map<String, Value> =
             q.query_map(params![day_start], |r| Ok((r.get::<_, String>(0)?, Value::from(r.get::<_, u32>(1)?))))?.collect::<Result<_, _>>()?;
-        Ok(json!({ "state": { "tasks": self.tasks(None, day_start)?, "log": log, "minutes": minutes } }))
+        Ok(json!({ "state": { "tasks": self.tasks(None, day_start)?, "log": log, "minutes": minutes, "drill": self.drill_state(now)? } }))
     }
 }
 
@@ -122,6 +205,8 @@ enum FromPhone {
     Get(serde::de::IgnoredAny),
     Add { user: String, text: String, minutes: u32 },
     Del(i64),
+    Words { user: String, list: String, items: Vec<(String, String)> },
+    Droplist { user: String, list: String },
 }
 
 type Shared = Arc<Mutex<Ledger>>;
@@ -133,7 +218,7 @@ async fn daemon(bus: &Bus, method: &str, body: &(impl serde::Serialize + zbus::z
 }
 
 async fn send_state(bus: &Bus, ledger: &Shared) {
-    let state = ledger.lock().unwrap().state(day_start());
+    let state = ledger.lock().unwrap().state(day_start(), now());
     match state {
         Ok(s) => {
             if let Err(e) = daemon(bus, "Send", &(ID, s.to_string())).await {
@@ -194,6 +279,20 @@ impl Child {
         send_state(bus, &self.ledger).await;
         Ok(reply)
     }
+
+    /// The caller's drill cards due now, as JSON (see `Ledger::due`).
+    async fn drill(&self, #[zbus(header)] hdr: Header<'_>, #[zbus(connection)] bus: &Bus) -> fdo::Result<String> {
+        let user = caller(&hdr, bus).await?;
+        let d = self.ledger.lock().unwrap().due(&user, now()).map_err(|e| fdo::Error::Failed(format!("{e:#}")))?;
+        Ok(Value::from(d).to_string())
+    }
+
+    /// Check the caller's answer to card `id`: (right, the right answer).
+    async fn answer(&self, id: i64, given: String, #[zbus(header)] hdr: Header<'_>, #[zbus(connection)] bus: &Bus) -> fdo::Result<(bool, String)> {
+        let user = caller(&hdr, bus).await?;
+        let a = self.ledger.lock().unwrap().answer(id, &user, &given, now()).map_err(|e| fdo::Error::Failed(format!("{e:#}")))?;
+        a.ok_or_else(|| fdo::Error::InvalidArgs("no such card".into()))
+    }
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -229,6 +328,8 @@ async fn main() -> anyhow::Result<()> {
                     Ok(FromPhone::Get(_)) => Ok(()),
                     Ok(FromPhone::Add { user, text, minutes }) => ledger.lock().unwrap().add(&user, &text, minutes, now()),
                     Ok(FromPhone::Del(id)) => ledger.lock().unwrap().del(id),
+                    Ok(FromPhone::Words { user, list, items }) => ledger.lock().unwrap().words(&user, &list, &items, now()),
+                    Ok(FromPhone::Droplist { user, list }) => ledger.lock().unwrap().drop_list(&user, &list),
                     Err(e) => Err(e.into()),
                 };
                 if let Err(e) = res {
@@ -274,7 +375,7 @@ mod tests {
         l.log(t, "mia", "reading", "reading", 20, "The Hobbit").unwrap();
         l.log(t, "mia", "org.kde.gcompris", "practice", 10, "make-ten").unwrap();
         l.log(day - 1, "mia", "reading", "reading", 30, "yesterday").unwrap();
-        let s = l.state(day).unwrap();
+        let s = l.state(day, t).unwrap();
         assert_eq!(s["state"]["minutes"]["mia"], 30);
         assert_eq!(s["state"]["log"].as_array().unwrap().len(), 2);
         assert_eq!(s["state"]["tasks"].as_array().unwrap().len(), 3);
@@ -282,5 +383,53 @@ mod tests {
         assert!(matches!(serde_json::from_str::<FromPhone>(r#"{"add":{"user":"mia","text":"x","minutes":5}}"#).unwrap(), FromPhone::Add { .. }));
         assert!(matches!(serde_json::from_str::<FromPhone>(r#"{"del":3}"#).unwrap(), FromPhone::Del(3)));
         assert!(matches!(serde_json::from_str::<FromPhone>(r#"{"get":true}"#).unwrap(), FromPhone::Get(_)));
+    }
+
+    #[test]
+    fn drill_boxes() {
+        let l = Ledger::open(":memory:").unwrap();
+        let t = 1_000_000;
+        let items = |v: &[(&str, &str)]| v.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();
+        l.words("mia", "Spelling 4", &items(&[("necessary", ""), ("rhythm", "")]), t).unwrap();
+        l.words("mia", "Times 7", &items(&[("7 × 8", "56")]), t).unwrap();
+        assert!(l.words("mia", "x", &[], t).is_err());
+        assert!(l.words("mia", "x", &items(&[("a", &"b".repeat(61))]), t).is_err());
+
+        let due = l.due("mia", t).unwrap();
+        assert_eq!(due.len(), 3);
+        assert!(l.due("leo", t).unwrap().is_empty(), "only the child's own cards");
+        let id = |p: &str| due.iter().find(|c| c["prompt"] == p).unwrap()["id"].as_i64().unwrap();
+        assert_eq!(due.iter().find(|c| c["prompt"] == "rhythm").unwrap()["look"], true);
+        assert_eq!(due.iter().find(|c| c["prompt"] == "7 × 8").unwrap()["look"], false);
+
+        assert_eq!(l.answer(id("7 × 8"), "leo", "56", t).unwrap(), None, "not someone else's card");
+        assert_eq!(l.answer(id("7 × 8"), "mia", " 56 ", t).unwrap(), Some((true, "56".into())));
+        assert_eq!(l.answer(id("necessary"), "mia", "Necessary", t).unwrap(), Some((true, "necessary".into())), "case ignored");
+        for _ in 0..3 {
+            assert_eq!(l.answer(id("rhythm"), "mia", "rythm", t).unwrap(), Some((false, "rhythm".into())));
+        }
+        let left = l.due("mia", t).unwrap();
+        assert_eq!(left.len(), 1, "wrong ones stay due");
+        assert_eq!(left[0]["prompt"], "rhythm");
+        assert_eq!(l.due("mia", t + 86400).unwrap().len(), 3, "right ones back tomorrow");
+
+        // re-sending a list keeps progress; mastered after four right days in a row
+        l.words("mia", "Times 7", &items(&[("7 × 8", "56")]), t).unwrap();
+        for d in 1..4 {
+            l.answer(id("7 × 8"), "mia", "56", t + d * 20 * 86400).unwrap();
+        }
+        let s = l.state(t, t).unwrap();
+        let lists = s["state"]["drill"].as_array().unwrap();
+        let spelling = lists.iter().find(|x| x["list"] == "Spelling 4").unwrap();
+        assert_eq!(spelling["stuck"], json!(["rhythm"]));
+        assert_eq!(spelling["cards"], 2);
+        assert_eq!(lists.iter().find(|x| x["list"] == "Times 7").unwrap()["mastered"], 1);
+
+        assert!(matches!(
+            serde_json::from_str::<FromPhone>(r#"{"words":{"user":"mia","list":"T","items":[["7 × 8","56"]]}}"#).unwrap(),
+            FromPhone::Words { .. }
+        ));
+        l.drop_list("mia", "Spelling 4").unwrap();
+        assert_eq!(l.state(t, t).unwrap()["state"]["drill"].as_array().unwrap().len(), 1);
     }
 }

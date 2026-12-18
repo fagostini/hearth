@@ -5,7 +5,7 @@ import '../main.dart';
 import '../modules.dart';
 import 'widgets.dart';
 
-/// The learning module's last state from the PC: {tasks, log, minutes}.
+/// The learning module's last state from the PC: {tasks, log, minutes, drill}.
 final learningState = ValueNotifier<Map<String, dynamic>?>(null);
 
 void onLearning(Hub hub, int v, Object? payload) {
@@ -14,8 +14,8 @@ void onLearning(Hub hub, int v, Object? payload) {
   }
 }
 
-/// Family PC → Modules → Learning: homework tasks per child (with a reward in minutes), and
-/// what they practised or read today.
+/// Family PC → Modules → Learning: homework tasks per child (with a reward in minutes), word
+/// lists to practise, and what they practised or read today.
 class LearningScreen extends StatefulWidget {
   const LearningScreen({super.key});
 
@@ -50,6 +50,7 @@ class _LearningScreenState extends State<LearningScreen> {
     final tasks = (s['tasks'] as List? ?? const []).cast<Map>();
     final log = (s['log'] as List? ?? const []).cast<Map>();
     final minutes = Map<String, dynamic>.from(s['minutes'] as Map? ?? const {});
+    final drill = (s['drill'] as List? ?? const []).cast<Map>();
     final users = {...?hub?.rules.keys, ...tasks.map((t) => '${t['user']}')}.toList()..sort();
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -74,20 +75,42 @@ class _LearningScreenState extends State<LearningScreen> {
                       onPressed: () => _send({'del': t['id']}),
                     ),
                   ),
+                for (final d in drill.where((d) => d['user'] == u))
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.style_outlined),
+                    title: Text('${d['list']}'),
+                    subtitle: Text(
+                      '${d['mastered']} of ${d['cards']} known · ${d['due']} to practise'
+                      '${(d['stuck'] as List? ?? const []).isEmpty ? '' : '\nStuck on: ${(d['stuck'] as List).join(', ')}'}',
+                    ),
+                    trailing: IconButton(
+                      icon: const Icon(Icons.delete_outline),
+                      tooltip: 'Remove list',
+                      onPressed: () => _send({
+                        'droplist': {'user': u, 'list': d['list']},
+                      }),
+                    ),
+                  ),
                 for (final e in log.where((e) => e['user'] == u))
-                  Text(
-                    e['kind'] == 'reading'
-                        ? 'Read ${e['minutes']} min${'${e['detail']}'.isEmpty ? '' : ': ${e['detail']}'}'
-                        : '${appName('${e['app']}')}: ${e['minutes']} min ${e['kind']}',
-                    style: body(13, color: C.muted),
-                  ),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton.icon(
-                    icon: const Icon(Icons.add),
-                    label: const Text('Add homework'),
-                    onPressed: () => _add(u),
-                  ),
+                  Text(switch (e['kind']) {
+                    'reading' => 'Read ${e['minutes']} min${'${e['detail']}'.isEmpty ? '' : ': ${e['detail']}'}',
+                    'drill' => 'Practised words: ${e['detail']} (${e['minutes']} min)',
+                    _ => '${appName('${e['app']}')}: ${e['minutes']} min ${e['kind']}',
+                  }, style: body(13, color: C.muted)),
+                Wrap(
+                  children: [
+                    TextButton.icon(
+                      icon: const Icon(Icons.add),
+                      label: const Text('Add homework'),
+                      onPressed: () => _add(u),
+                    ),
+                    TextButton.icon(
+                      icon: const Icon(Icons.style_outlined),
+                      label: const Text('Add words'),
+                      onPressed: () => _words(u),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -96,6 +119,71 @@ class _LearningScreenState extends State<LearningScreen> {
         ],
       ],
     );
+  }
+
+  /// A word list: one card per line, "word" (spelling) or "question = answer"; or a times table.
+  Future<void> _words(String user) async {
+    final name = TextEditingController();
+    final text = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Words for ${Hub.display(user)}'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: name,
+                maxLength: 60,
+                decoration: const InputDecoration(labelText: 'List', hintText: 'Spelling list 4'),
+              ),
+              TextField(
+                controller: text,
+                minLines: 4,
+                maxLines: 10,
+                decoration: const InputDecoration(
+                  labelText: 'One per line',
+                  hintText: 'necessary\nrhythm\nhund = dog',
+                  helperText: 'A word to spell, or question = answer',
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text('Or a times table:', style: body(13, color: C.muted)),
+              Wrap(
+                spacing: 6,
+                children: [
+                  for (var n = 2; n <= 12; n++)
+                    ActionChip(
+                      label: Text('$n'),
+                      onPressed: () {
+                        name.text = 'Times table $n';
+                        text.text = [for (var k = 1; k <= 10; k++) '$k × $n = ${k * n}'].join('\n');
+                      },
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Add')),
+        ],
+      ),
+    );
+    final items = [
+      for (final line in text.text.split('\n').map((l) => l.trim()).where((l) => l.isNotEmpty).take(100))
+        line.contains('=')
+            ? [line.substring(0, line.indexOf('=')).trim(), line.substring(line.indexOf('=') + 1).trim()]
+            : [line, ''],
+    ];
+    if (ok == true && name.text.trim().isNotEmpty && items.isNotEmpty) {
+      _send({
+        'words': {'user': user, 'list': name.text.trim(), 'items': items},
+      });
+    }
   }
 
   Future<void> _add(String user) async {

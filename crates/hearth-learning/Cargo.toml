@@ -1,6 +1,6 @@
 [package]
 name = "hearth-learning"
-description = "Hearth learning module: homework tasks, reading log and learning minutes"
+description = "Hearth learning module: homework tasks, word drill, reading log and learning minutes"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -26,7 +26,8 @@ section = "admin"
 depends = "$auto, hearth"
 extended-description = """\
 Optional Hearth module: homework tasks a parent sets from the phone (with extra screen \
-time as a reward), a reading log, and the minutes children spend in learning apps."""
+time as a reward), spelling, vocabulary and times-table practice, a reading log, and \
+the minutes children spend in learning apps."""
 assets = [
     ["target/release/hearth-learning", "usr/bin/", "755"],
     ["../../data/modules.d/learning", "usr/share/hearth/modules.d/", "644"],

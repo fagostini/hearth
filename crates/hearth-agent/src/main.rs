@@ -26,6 +26,8 @@ trait Events {
 trait Learning {
     fn tasks(&self) -> zbus::Result<String>;
     fn done(&self, id: i64) -> zbus::Result<String>;
+    fn drill(&self) -> zbus::Result<String>;
+    fn answer(&self, id: i64, given: &str) -> zbus::Result<(bool, String)>;
 }
 
 #[proxy(
@@ -90,6 +92,11 @@ async fn main() -> zbus::Result<()> {
         }
         Some("--show") => return show().await,
         Some("--tasks") => return tasks().await,
+        Some("--drill") => {
+            let t = drill(&Connection::system().await?).await?;
+            dialog(&["--info", "--title", DRILL, "--text", &markup(&t)], &["--title", DRILL, "--msgbox", &t]);
+            return Ok(());
+        }
         Some("--read") => {
             // hearth-agent --read <minutes> [book...]: the reading log, from a terminal.
             let minutes = args.get(2).and_then(|m| m.parse().ok()).unwrap_or(0);
@@ -227,7 +234,10 @@ async fn tasks() -> zbus::Result<()> {
         (0, d) => format!("All done today ({d})! Tick \"Log reading\" if you read."),
         (n, _) => format!("{n} to do. Tick what you finished."),
     };
-    let items: Vec<(String, String)> = std::iter::once(("read".to_string(), "Log reading".to_string())).chain(open).collect();
+    let due = LearningProxy::new(&sys).await?.drill().await.ok().and_then(|j| serde_json::from_str::<Vec<serde_json::Value>>(&j).ok()).map_or(0, |d| d.len());
+    let practise = (due > 0).then(|| ("drill".to_string(), format!("Practise words ({due} to do)")));
+    let items: Vec<(String, String)> =
+        [("read".to_string(), "Log reading".to_string())].into_iter().chain(practise).chain(open).collect();
     let mut z = vec!["--list", "--checklist", "--title", title, "--text", &head, "--column", "Done", "--column", "id", "--column", "Task", "--hide-column", "2", "--width", "460", "--height", "360"];
     let mut k = vec!["--title", title, "--checklist", &head];
     for (id, text) in &items {
@@ -238,7 +248,7 @@ async fn tasks() -> zbus::Result<()> {
     let ids: Vec<&str> = picked.split(['|', ' ', '"']).filter(|s| !s.is_empty()).collect();
     let mut replies = Vec::new();
     let learning = LearningProxy::new(&sys).await?;
-    for id in ids.iter().filter(|i| **i != "read") {
+    for id in ids.iter().filter(|i| **i != "read" && **i != "drill") {
         if let Ok(n) = id.parse::<i64>() {
             replies.push(learning.done(n).await.unwrap_or_else(|e| format!("Couldn't tick it off: {e}")));
         }
@@ -255,11 +265,66 @@ async fn tasks() -> zbus::Result<()> {
             });
         }
     }
+    if ids.contains(&"drill") {
+        replies.push(drill(&sys).await?);
+    }
     if !replies.is_empty() {
         let t = replies.join("\n");
         dialog(&["--info", "--title", title, "--text", &markup(&t)], &["--title", title, "--msgbox", &t]);
     }
     Ok(())
+}
+
+const DRILL: &str = "Practise";
+
+/// The child's drill: the cards due now, one dialog each. A spelling word is shown, then
+/// written from memory (look, cover, write, check). Returns the sentence to show at the end;
+/// the practice goes into the learning log through Events1.
+async fn drill(sys: &Connection) -> zbus::Result<String> {
+    let learning = LearningProxy::new(sys).await?;
+    let cards: Vec<serde_json::Value> = match learning.drill().await {
+        Ok(j) => serde_json::from_str(&j).unwrap_or_default(),
+        Err(e) => return Ok(format!("Practice isn't set up on this PC ({e}).")),
+    };
+    if cards.is_empty() {
+        return Ok("Nothing to practise right now.".into());
+    }
+    let start = std::time::Instant::now();
+    let (mut right, mut total) = (0, 0);
+    for c in &cards {
+        let (id, prompt, list) = (c["id"].as_i64().unwrap_or(0), c["prompt"].as_str().unwrap_or(""), c["list"].as_str().unwrap_or(""));
+        let given = if c["look"] == true {
+            let look = format!("{list}\n\nLook at the word. Press OK, then write it from memory.\n\n");
+            let z = format!("{}<big><b>{}</b></big>", markup(&look), markup(prompt));
+            if dialog(&["--info", "--title", DRILL, "--text", &z], &["--title", DRILL, "--msgbox", &format!("{look}{prompt}")]).is_none() {
+                break;
+            }
+            let w = "Write the word:";
+            dialog(&["--entry", "--title", DRILL, "--text", w], &["--title", DRILL, "--inputbox", w])
+        } else {
+            let q = format!("{list}\n\n{prompt}");
+            dialog(&["--entry", "--title", DRILL, "--text", &markup(&q)], &["--title", DRILL, "--inputbox", &q])
+        };
+        let Some(given) = given else { break };
+        match learning.answer(id, &given).await {
+            Ok((true, _)) => right += 1,
+            Ok((false, answer)) => {
+                let t = format!("Not quite. It's: {answer}");
+                dialog(&["--info", "--title", DRILL, "--text", &markup(&t)], &["--title", DRILL, "--msgbox", &t]);
+            }
+            Err(e) => return Ok(format!("Couldn't check the answer: {e}")),
+        }
+        total += 1;
+    }
+    if total == 0 {
+        return Ok("Practice stopped.".into());
+    }
+    let minutes = (start.elapsed().as_secs() as u32).div_ceil(60);
+    let detail = format!("{right} of {total} right");
+    if let Err(e) = EventsProxy::new(sys).await?.report("hearth-drill", "drill", minutes, &detail).await {
+        eprintln!("hearthd: {e}");
+    }
+    Ok(format!("{detail}.{}", if right < total { " The ones you missed come back next time." } else { " Well done!" }))
 }
 
 /// `hearth-agent --show`: the child's status window ("My screen time" in the app menu).
