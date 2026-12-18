@@ -8,6 +8,9 @@ if [ "$1" = remove ] || [ "$1" = purge ]; then
         /etc/opt/edge/policies/managed/hearth.json
     [ ! -f /etc/firefox/policies/policies.json.hearth-backup ] || \
         mv /etc/firefox/policies/policies.json.hearth-backup /etc/firefox/policies/policies.json || true
+    # nsswitch.conf as it was before setup took `resolve` out of its hosts line.
+    [ ! -f /etc/nsswitch.conf.hearth-backup ] || \
+        mv /etc/nsswitch.conf.hearth-backup /etc/nsswitch.conf || true
 fi
 # Purge: the config (written by `hearthd setup`), the usage history and pairings, and the
 # resolver's cached category lists (a DynamicUser StateDirectory).
