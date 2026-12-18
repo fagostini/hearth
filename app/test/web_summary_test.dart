@@ -87,4 +87,24 @@ void main() {
     );
     expect(webSummary(rules, [kid(const [], 0)]), 'Web filtering on · SafeSearch · 2 blocked sites');
   });
+
+  test('AI chat line names services only, and only when used', () {
+    Child k(String n, List<String> ai) => Child(
+      name: n,
+      color: const Color(0xFF000000),
+      tint: const Color(0xFF000000),
+      ink: const Color(0xFF000000),
+      usedMin: 0,
+      limitMin: 60,
+      locked: false,
+      note: '',
+      pill: '',
+      ai: ai,
+    );
+    expect(aiSummary([k('Mia', const [])]), isNull);
+    expect(
+      aiSummary([k('Mia', const ['chatgpt.com', 'claude.ai']), k('Leo', const [])]),
+      'AI chat today: Mia used chatgpt.com, claude.ai',
+    );
+  });
 }

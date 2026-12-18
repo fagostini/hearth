@@ -475,6 +475,7 @@ class Hub extends ChangeNotifier {
       blocked: k?.blocked ?? const [],
       blockedN: k?.blockedN ?? 0,
       teen: k?.teen ?? false,
+      ai: k?.ai ?? const [],
       name: _display(k?.user ?? name ?? '?'),
       color: p.$1,
       tint: p.$2,

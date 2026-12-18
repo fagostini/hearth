@@ -196,6 +196,26 @@ class TodayScreen extends StatelessWidget {
               ],
             ),
           ),
+        // Which AI chat services each child used today: names only, never what was said.
+        if ((live ? aiSummary(kids) : null) case final ai?) ...[
+          const SizedBox(height: 14),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            decoration: BoxDecoration(
+              border: Border.all(color: C.line),
+              borderRadius: BorderRadius.circular(18),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.forum_outlined, size: 20, color: C.muted),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(ai, style: body(13, color: C.muted)),
+                ),
+              ],
+            ),
+          ),
+        ],
         if (demo) ...[
           const SizedBox(height: 14),
           Center(
@@ -459,6 +479,15 @@ class _RequestCard extends StatelessWidget {
       ),
     );
   }
+}
+
+/// "AI chat today: Mia used chatgpt.com, claude.ai"; null when nobody used one.
+String? aiSummary(Iterable<Child> kids) {
+  final used = [
+    for (final k in kids)
+      if (k.ai.isNotEmpty) '${k.name} used ${k.ai.join(', ')}',
+  ];
+  return used.isEmpty ? null : 'AI chat today: ${used.join(' · ')}';
 }
 
 /// One line about web filtering from the children's rules; null if no child has it.

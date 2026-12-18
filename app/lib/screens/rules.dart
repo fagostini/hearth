@@ -43,6 +43,7 @@ const _categories = [
   ('gambling', 'Gambling'),
   ('social', 'Social media'),
   ('malware', 'Malware, scams and ads'),
+  ('ai', 'AI chatbots'), // protocol 11; an older PC refuses it
 ];
 
 /// "Always allowed" in the app limit picker (minutes are 0 or more, -1 is "remove").
@@ -448,7 +449,7 @@ class _RulesScreenState extends State<RulesScreen> {
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  for (final (c, label) in _categories)
+                  for (final (c, label) in _categories.where((e) => e.$1 != 'ai' || h == null || h.pcProto >= 11))
                     FilterChip(
                       label: Text(label),
                       labelStyle: body(13, weight: 500),

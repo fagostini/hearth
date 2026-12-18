@@ -371,6 +371,9 @@ class Kid {
   /// Teen mode (protocol 10): limits only warn; the PC sends totals only.
   final bool teen;
 
+  /// AI chat services used today (protocol 11): names only, never what was said.
+  final List<String> ai;
+
   const Kid({
     required this.user,
     required this.usedS,
@@ -382,6 +385,7 @@ class Kid {
     required this.blocked,
     required this.blockedN,
     required this.teen,
+    required this.ai,
   });
 
   @override
@@ -395,7 +399,8 @@ class Kid {
       allowed.hashCode ^
       blocked.hashCode ^
       blockedN.hashCode ^
-      teen.hashCode;
+      teen.hashCode ^
+      ai.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -411,7 +416,8 @@ class Kid {
           allowed == other.allowed &&
           blocked == other.blocked &&
           blockedN == other.blockedN &&
-          teen == other.teen;
+          teen == other.teen &&
+          ai == other.ai;
 }
 
 @freezed

@@ -18,6 +18,7 @@ class Child {
     this.blocked = const [],
     this.blockedN = 0,
     this.teen = false,
+    this.ai = const [],
   });
 
   final String name;
@@ -26,6 +27,7 @@ class Child {
   final Color ink; // dark version: text on tint (passes 4.5:1)
   final int usedMin;
   final bool teen; // teen mode: limits only warn, totals only
+  final List<String> ai; // AI chat services used today (names only)
   final int limitMin;
   final bool locked;
   final String note; // e.g. "Minecraft open · 38 min today"

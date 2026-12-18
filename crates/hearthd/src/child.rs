@@ -192,6 +192,7 @@ pub fn rules_body(children: &[Child]) -> hearth_core::Body {
 pub fn status_body(children: &[Child], shared: &api::Shared) -> hearth_core::Body {
     let map = shared.lock().unwrap();
     let blocked = dns::blocked_today(std::path::Path::new(dns::BLOCKED_PATH), &crate::today());
+    let ai = dns::ai_today(std::path::Path::new(dns::BLOCKED_PATH), &crate::today());
     hearth_core::Body::Status {
         children: children
             .iter()
@@ -211,6 +212,7 @@ pub fn status_body(children: &[Child], shared: &api::Shared) -> hearth_core::Bod
                 let (blocked, blocked_n) = blocked.get(&c.user).cloned().unwrap_or_default();
                 let teen = c.rules.teen == Some(true);
                 let blocked = if teen { vec![] } else { blocked }; // teen mode: the count only
+                let ai = if teen { vec![] } else { ai.get(&c.user).cloned().unwrap_or_default() };
                 hearth_core::ChildStatus {
                     user: c.user.clone(),
                     used_s: c.used.as_secs() as i64,
@@ -220,6 +222,7 @@ pub fn status_body(children: &[Child], shared: &api::Shared) -> hearth_core::Bod
                     blocked,
                     blocked_n,
                     teen,
+                    ai,
                 }
             })
             .collect(),

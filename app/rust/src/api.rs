@@ -26,6 +26,8 @@ pub struct Kid {
     pub blocked_n: u32,
     /// Teen mode (protocol 10): limits only warn; the PC sends totals only.
     pub teen: bool,
+    /// AI chat services used today (protocol 11): names only, never what was said.
+    pub ai: Vec<String>,
 }
 
 /// A Steam game: id "steam:" plus its AppId.
@@ -304,7 +306,7 @@ fn to_msg(body: Body) -> Option<Msg> {
                 Body::Status { children } => Msg::Status {
                     children: children
                         .into_iter()
-                        .map(|c| Kid { over: c.state == "over", hours: c.reason == "hours", parent: c.reason == "parent", allowed: c.reason == "allowed", blocked: c.blocked, blocked_n: c.blocked_n, teen: c.teen, user: c.user, used_s: c.used_s, left_s: c.left_s })
+                        .map(|c| Kid { over: c.state == "over", hours: c.reason == "hours", parent: c.reason == "parent", allowed: c.reason == "allowed", blocked: c.blocked, blocked_n: c.blocked_n, teen: c.teen, ai: c.ai, user: c.user, used_s: c.used_s, left_s: c.left_s })
                         .collect(),
                 },
                 Body::ExtensionRequest { id, user, minutes, reason } => Msg::Request { id, user, minutes, reason },

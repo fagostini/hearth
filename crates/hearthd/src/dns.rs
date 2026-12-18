@@ -73,6 +73,33 @@ pub struct Policy {
     pub allow: Vec<String>,
 }
 
+/// AI chat services (category "ai", hand-kept): blocked when a child has the category, and
+/// otherwise noted as used ("which ones today", never what was said).
+/// ponytail: hand-kept list; a downloaded one if it goes stale.
+pub const AI_HOSTS: &[&str] = &[
+    "chatgpt.com",
+    "openai.com",
+    "character.ai",
+    "gemini.google.com",
+    "claude.ai",
+    "meta.ai",
+    "copilot.microsoft.com",
+    "perplexity.ai",
+    "poe.com",
+    "grok.com",
+    "deepseek.com",
+    "chat.mistral.ai",
+    "pi.ai",
+    "replika.com",
+    "janitorai.com",
+    "chai-research.com",
+    "talkie-ai.com",
+];
+
+fn ai_host(name: &str) -> Option<&'static str> {
+    AI_HOSTS.iter().copied().find(|d| under(name, d))
+}
+
 /// Where each category's list comes from: StevenBlack/hosts (MIT), hosts-file format,
 /// refreshed daily. "malware" is the project's main list (malware, scams and ads).
 const LIST_URLS: &[(&str, &str)] = &[
@@ -203,11 +230,13 @@ pub const BLOCKED_PATH: &str = "/run/hearth-dns/blocked.json";
 /// Different sites counted per child a day; more are dropped (a flood can't grow the file).
 const MAX_SITES: usize = 200;
 
-/// One child's blocked lookups today: blocklist entry -> lookups.
+/// One child's blocked lookups today: blocklist entry -> lookups; and AI chat services used.
 #[derive(serde::Serialize, serde::Deserialize, Default, Clone, PartialEq, Debug)]
 pub struct DayBlocks {
     pub day: String,
     pub sites: BTreeMap<String, u32>,
+    #[serde(default)]
+    pub ai: BTreeSet<String>,
 }
 
 /// User -> today's blocked lookups. One per process, like UPSTREAM.
@@ -216,11 +245,29 @@ static BLOCKED: Mutex<BTreeMap<String, DayBlocks>> = Mutex::new(BTreeMap::new())
 fn count(all: &mut BTreeMap<String, DayBlocks>, day: &str, user: &str, site: String) {
     let d = all.entry(user.into()).or_default();
     if d.day != day {
-        *d = DayBlocks { day: day.into(), sites: BTreeMap::new() };
+        *d = DayBlocks { day: day.into(), ..Default::default() };
     }
     if d.sites.len() < MAX_SITES || d.sites.contains_key(&site) {
         *d.sites.entry(site).or_default() += 1;
     }
+}
+
+fn count_ai(all: &mut BTreeMap<String, DayBlocks>, day: &str, user: &str, host: &str) {
+    let d = all.entry(user.into()).or_default();
+    if d.day != day {
+        *d = DayBlocks { day: day.into(), ..Default::default() };
+    }
+    d.ai.insert(host.into()); // at most AI_HOSTS.len() entries
+}
+
+/// For hearthd: AI chat services each child used today (only names from AI_HOSTS count).
+pub fn ai_today(path: &Path, day: &str) -> HashMap<String, Vec<String>> {
+    let Ok(bytes) = std::fs::read(path) else { return HashMap::new() };
+    let Ok(all) = serde_json::from_slice::<BTreeMap<String, DayBlocks>>(&bytes) else { return HashMap::new() };
+    all.into_iter()
+        .filter(|(_, d)| d.day == day)
+        .map(|(user, d)| (user, d.ai.into_iter().filter(|h| AI_HOSTS.contains(&h.as_str())).collect()))
+        .collect()
 }
 
 /// For hearthd: today's blocked sites per child, most looked up first, and how many different
@@ -271,6 +318,11 @@ impl Policy {
         if let Some(d) = self.block.iter().find(|d| under(&name, d)) {
             return Verdict::Block(Some(d.clone()));
         }
+        if self.categories.iter().any(|c| c == "ai")
+            && let Some(host) = ai_host(&name)
+        {
+            return Verdict::Block(Some(host.into()));
+        }
         let lists = LISTS.read().unwrap();
         for c in &self.categories {
             if let Some(hit) = lists.get(c).and_then(|l| listed(l, &name)) {
@@ -308,6 +360,11 @@ async fn answer(who: &Who, upstream: SocketAddr, packet: &[u8]) -> Option<Vec<u8
         Who::Open => Verdict::Forward,
         Who::Off => Verdict::Block(None),
     };
+    if let (Who::Child(policy), Verdict::Forward | Verdict::Rewrite(_)) = (who, &verdict)
+        && let Some(host) = ai_host(&q.name().to_ascii().trim_end_matches('.').to_ascii_lowercase())
+    {
+        count_ai(&mut BLOCKED.lock().unwrap(), &crate::today(), &policy.user, host);
+    }
     match verdict {
         Verdict::Forward => forward(upstream, packet).await,
         Verdict::Block(site) => {
@@ -787,6 +844,24 @@ mod tests {
         assert_eq!(all["mia"].sites.len(), 1, "a new day starts from zero");
         std::fs::remove_file(path).unwrap();
         assert!(blocked_today(Path::new("/nonexistent"), "2026-12-17").is_empty());
+    }
+
+    #[test]
+    fn ai_chat() {
+        let mut pol = p();
+        assert!(matches!(pol.verdict("chatgpt.com"), Verdict::Forward), "noted, not blocked, without the category");
+        pol.categories = vec!["ai".into()];
+        assert!(matches!(pol.verdict("ab.Chat.Mistral.AI."), Verdict::Block(Some(s)) if s == "chat.mistral.ai"));
+        assert!(matches!(pol.verdict("mistral.ai"), Verdict::Forward), "only the chat host");
+        let mut all = BTreeMap::new();
+        count_ai(&mut all, "2026-12-18", "mia", "claude.ai");
+        count_ai(&mut all, "2026-12-18", "mia", "claude.ai");
+        all.get_mut("mia").unwrap().ai.insert("evil.example".into()); // a tampered file
+        let path = std::env::temp_dir().join(format!("hearth-ai-{}.json", std::process::id()));
+        std::fs::write(&path, serde_json::to_vec(&all).unwrap()).unwrap();
+        assert_eq!(ai_today(&path, "2026-12-18")["mia"], vec!["claude.ai".to_string()]);
+        assert!(ai_today(&path, "2026-12-19").is_empty());
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

@@ -11,10 +11,10 @@ use serde::{Deserialize, Serialize};
 /// 2 = Hello, Module. 3 = Lock, Grant. 4 = Rules.allowed. 5 = Alert. 6 = WebRule.categories.
 /// 7 = allowlist mode (Rules.apps_only, WebRule.allow_only / allow). 8 = GetAudit, Audit.
 /// 9 = Steam games: "steam:<AppId>" and "games" app IDs, Rules.games.
-pub const PROTO: u16 = 10;
+pub const PROTO: u16 = 11;
 
 /// Ready-made blocklists a WebRule can turn on, by name.
-pub const CATEGORIES: &[&str] = &["adult", "gambling", "social", "malware"];
+pub const CATEGORIES: &[&str] = &["adult", "gambling", "social", "malware", "ai"];
 
 // ---------- messages ----------
 
@@ -40,6 +40,10 @@ pub struct ChildStatus {
     /// Teen mode: the PC sends totals only (no site names; History has no apps).
     #[serde(default)]
     pub teen: bool,
+    /// AI chat services looked up today (their main domain, e.g. "chatgpt.com"): which ones,
+    /// never what was said. Empty from older PCs, and in teen mode.
+    #[serde(default)]
+    pub ai: Vec<String>,
 }
 
 /// A child's rules as the app edits them. "School days" are Monday to Friday.
