@@ -10,6 +10,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'model.dart';
+import 'modules.dart';
 import 'src/rust/api.dart' as rust;
 
 /// Live state from the paired PC. Until a phone is paired, or before the first status
@@ -26,6 +27,25 @@ class Hub extends ChangeNotifier {
   Uint8List stateKey;
 
   static const _store = FlutterSecureStorage(aOptions: AndroidOptions(resetOnError: false));
+
+  /// Every paired PC (pairing.bin, pairing-2.bin, ...); the first is there even unpaired.
+  static Future<List<Hub>> openAll() async {
+    final first = await open();
+    final dir = File(first.statePath).parent;
+    final more = dir.listSync().map((f) => f.path).where((p) => RegExp(r'/pairing-\d+\.bin$').hasMatch(p)).toList()
+      ..sort((a, b) => a.length != b.length ? a.length - b.length : a.compareTo(b));
+    return [first, for (final p in more) await _openAt(p, first.stateKey)];
+  }
+
+  /// A Hub for one more PC (not paired yet): pair it, then add it to [hubs].
+  static Future<Hub> another(List<Hub> hubs) async {
+    final dir = File(hubs.first.statePath).parent.path;
+    var n = 2;
+    while (hubs.any((h) => h.statePath == '$dir/pairing-$n.bin') || File('$dir/pairing-$n.bin').existsSync()) {
+      n++;
+    }
+    return _openAt('$dir/pairing-$n.bin', hubs.first.stateKey);
+  }
 
   static Future<Hub> open() async {
     final dir = await getApplicationSupportDirectory();
@@ -50,7 +70,13 @@ class Hub extends ChangeNotifier {
     }
     // No key is made here: a push can start a hidden engine alongside the app, and two
     // engines each making one would race (the pairing used one, storage kept the other).
-    final hub = Hub('${dir.path}/pairing.bin', key == null ? Uint8List(0) : base64Decode(key));
+    return _openAt('${dir.path}/pairing.bin', key == null ? Uint8List(0) : base64Decode(key));
+  }
+
+  /// Every PC's pairing file uses the same keystore key.
+  static Future<Hub> _openAt(String path, Uint8List key) async {
+    final hub = Hub(path, key);
+    await hub._loadCache();
     // Listen to the relay only while on screen. A push to a closed app starts a hidden
     // engine in the same process; if it listened too, it would take each message first
     // and the visible app would drop it as already seen (they share the replay record).
@@ -62,6 +88,8 @@ class Hub extends ChangeNotifier {
     }
 
     maybeStart(WidgetsBinding.instance.lifecycleState);
+    // Desktop has no hidden push engines (see above), and its window may start unfocused.
+    if (!Platform.isAndroid && !Platform.isIOS && hub.paired) hub.start();
     hub._lifecycle = AppLifecycleListener(onStateChange: maybeStart);
     return hub;
   }
@@ -72,8 +100,117 @@ class Hub extends ChangeNotifier {
   final Map<String, rust.Rules> rules = {}; // by Linux username
   final Map<String, rust.ChildHistory> history = {};
 
+  /// The PC's protocol version and modules, from its Hello. 1 until it answers (an older
+  /// PC never does). Features newer than protocol 1 check this before sending.
+  int pcProto = 1;
+  List<String> pcCaps = const [];
+
+  /// Modules the parent turned on (ids), kept in modules.json beside the pairing file.
+  /// Not secret: it only says which features are switched on.
+  late final Set<String> enabledModules = _readModules();
+
+  /// The first PC's file keeps its old name (modules.json); further PCs get their own.
+  File get _modulesFile => File(_first ? '${File(statePath).parent.path}/modules.json' : '$statePath.modules.json');
+
+  /// The first PC paired (pairing.bin); further ones are pairing-2.bin, pairing-3.bin, ...
+  bool get _first => statePath.endsWith('/pairing.bin');
+
+  /// What the parent calls this PC ("Family PC" until renamed), kept beside its pairing file.
+  String get name {
+    try {
+      final n = File('$statePath.name').readAsStringSync().trim();
+      if (n.isNotEmpty) return n;
+    } catch (_) {}
+    return _first ? 'Family PC' : 'PC ${RegExp(r'pairing-(\d+)\.bin$').firstMatch(statePath)?.group(1) ?? ''}'.trim();
+  }
+
+  void rename(String n) {
+    try {
+      File('$statePath.name').writeAsStringSync(n.trim().length > 30 ? n.trim().substring(0, 30) : n.trim());
+    } catch (e) {
+      debugPrint('hearth: name not saved: $e');
+    }
+    notifyListeners();
+  }
+
+  /// Which PC was on screen last, kept beside the pairing files (not secret).
+  static File _lastFile(String anyPath) => File('${File(anyPath).parent.path}/last-pc');
+
+  void remember() {
+    try {
+      _lastFile(statePath).writeAsStringSync(statePath.split('/').last);
+    } catch (e) {
+      debugPrint('hearth: last PC not saved: $e');
+    }
+  }
+
+  /// The PC on screen when the app was last used, or the first.
+  static Hub remembered(List<Hub> hubs) {
+    try {
+      final name = _lastFile(hubs.first.statePath).readAsStringSync().trim();
+      return hubs.firstWhere((h) => h.statePath.endsWith('/$name'), orElse: () => hubs.first);
+    } catch (_) {
+      return hubs.first;
+    }
+  }
+
+  /// Unpair this PC on the phone: its pairing, cache, name and module choices go.
+  /// ponytail: the PC still lists this phone until `hearthd unpair` there.
+  void forget() {
+    dispose();
+    for (final f in [statePath, '$statePath.cache', '$statePath.name', _modulesFile.path]) {
+      try {
+        File(f).deleteSync();
+      } catch (_) {}
+    }
+  }
+
+  Set<String> _readModules() {
+    try {
+      return {for (final id in jsonDecode(_modulesFile.readAsStringSync()) as List) id as String};
+    } catch (_) {
+      return {}; // none yet, or unreadable: all off
+    }
+  }
+
+  /// The PC has it (Hello lists its cap).
+  bool moduleAvailable(HearthModule m) => pcCaps.contains(m.cap);
+
+  /// On: available and turned on. Everything a module shows or sends checks this.
+  bool moduleOn(HearthModule m) => moduleAvailable(m) && enabledModules.contains(m.id);
+
+  void setModule(HearthModule m, bool on) {
+    on ? enabledModules.add(m.id) : enabledModules.remove(m.id);
+    try {
+      _modulesFile.writeAsStringSync(jsonEncode(enabledModules.toList()..sort()));
+    } catch (e) {
+      debugPrint('hearth: modules not saved: $e');
+    }
+    notifyListeners();
+  }
+
+  Future<void> sendModule(HearthModule m, int v, Object? payload) =>
+      rust.sendModule(statePath: statePath, stateKey: stateKey, id: m.id, v: v, payload: jsonEncode(payload));
+
   /// A message from the PC for the parent (e.g. a refused rule change). Shown once.
   String? notice;
+
+  /// Tamper alerts from the PC, newest first. Kept until dismissed or the app restarts.
+  /// ponytail: memory only; the audit list (G6) will keep them on the PC.
+  final List<Alert> alerts = [];
+
+  /// Parent actions on the PC, newest first (protocol 8). [news]: ones done on another
+  /// phone or at the PC since the app started, for a notification.
+  List<rust.AuditItem> audit = [];
+  final List<rust.AuditItem> news = [];
+
+  Future<void> requestAudit() => rust.requestAudit(statePath: statePath, stateKey: stateKey);
+
+  void dismissAlert(Alert a) {
+    alerts.remove(a);
+    notifyListeners();
+  }
+
   final List<TimeRequest> requests = [];
   String? problem;
   StreamSubscription<rust.Msg>? _sub;
@@ -100,7 +237,11 @@ class Hub extends ChangeNotifier {
           },
         );
     // Ask for everything right away (the PC only sends on changes otherwise).
-    for (final ask in [rust.requestStatus, rust.requestRules, rust.requestHistory]) {
+    // Hello first, with the modules this app knows, so the PC knows what it may send.
+    final caps = [for (final m in modules) m.cap];
+    Future<void> hello({required String statePath, required List<int> stateKey}) =>
+        rust.hello(statePath: statePath, stateKey: stateKey, caps: caps);
+    for (final ask in [hello, rust.requestStatus, rust.requestRules, rust.requestHistory]) {
       ask(statePath: statePath, stateKey: stateKey).catchError((Object e) {
         problem = '$e';
         notifyListeners();
@@ -136,6 +277,22 @@ class Hub extends ChangeNotifier {
     }
   }
 
+  /// Show the PC's last known state at once (and its age, via [staleSince]) instead of an
+  /// empty screen until the PC answers, or forever while it's off.
+  Future<void> _loadCache() async {
+    if (!paired) return;
+    try {
+      final c = await rust.cached(statePath: statePath, stateKey: stateKey);
+      for (final m in c.msgs) {
+        _on(m);
+      }
+      if (c.at > 0) _statusAt = DateTime.fromMillisecondsSinceEpoch(c.at * 1000);
+      notifyListeners();
+    } catch (e) {
+      debugPrint('hearth: no cached state: $e');
+    }
+  }
+
   DateTime _asked = DateTime.now();
   DateTime _statusAt = DateTime.fromMillisecondsSinceEpoch(0);
 
@@ -157,6 +314,9 @@ class Hub extends ChangeNotifier {
     }
   }
 
+  /// The last status's children, to redraw the cards when rules arrive.
+  List<rust.Kid> _kids = const [];
+
   void _on(rust.Msg m) {
     switch (m) {
       case rust.Msg_Status(:final children):
@@ -164,7 +324,8 @@ class Hub extends ChangeNotifier {
           debugPrint('hearth: first status after ${DateTime.now().difference(_started).inMilliseconds} ms');
         }
         _statusUsers = [for (final k in children) k.user];
-        this.children = [for (final k in children) _child(paletteFor(k.user), k)];
+        _kids = children;
+        this.children = [for (final k in children) _child(paletteFor(k.user), k, rule: rules[k.user])];
         _statusAt = DateTime.now();
         problem = null;
         // Keep open requests in step: today's usage and lock state, and drop yesterday's (the PC
@@ -203,8 +364,35 @@ class Hub extends ChangeNotifier {
           rules[r.user] = r;
           unconfirmed.remove(r.user);
         }
+        // The cards show the day's allowance from the rules (see _child).
+        if (this.children != null) {
+          this.children = [for (final k in _kids) _child(paletteFor(k.user), k, rule: rules[k.user])];
+        }
       case rust.Msg_Notice(:final text):
         notice = text;
+      case rust.Msg_Alert(:final user, :final kind, :final app):
+        final a = Alert(user, kind, app, DateTime.now());
+        alerts
+          ..removeWhere((x) => x.id == a.id)
+          ..insert(0, a);
+        if (alerts.length > 20) alerts.removeLast();
+      case rust.Msg_Audit(:final entries, :final fresh):
+        if (fresh) {
+          audit = [...entries, ...audit];
+          news.addAll(entries);
+        } else {
+          audit = entries;
+        }
+      case rust.Msg_Hello(:final proto, :final caps):
+        pcProto = proto;
+        pcCaps = caps;
+      case rust.Msg_Module(:final id, :final v, :final payload):
+        final m = modules.where((m) => m.id == id).firstOrNull;
+        if (m != null && moduleOn(m)) {
+          m.onMessage?.call(this, v, jsonDecode(payload));
+        } else {
+          debugPrint('hearth: message for module $id dropped (unknown or off)');
+        }
       case rust.Msg_Online():
         problem = null;
       case rust.Msg_Problem(:final text):
@@ -228,12 +416,15 @@ class Hub extends ChangeNotifier {
     }
     await rust.pair(statePath: statePath, stateKey: stateKey, qr: code, phoneName: phoneName);
     // Possibly a different PC: nothing from the old one may linger.
+    rust.forgetCache(statePath: statePath);
     children = null;
     rules.clear();
     history.clear();
     requests.clear();
     unconfirmed.clear();
     _statusUsers = [];
+    pcProto = 1;
+    pcCaps = const [];
     start();
     notifyListeners();
   }
@@ -269,6 +460,14 @@ class Hub extends ChangeNotifier {
   }
 
   /// Answer a request; removes it from the list once sent.
+  /// The PC takes Lock and Grant (protocol 3).
+  bool get canAct => pcProto >= 3;
+
+  Future<void> lock(Child c, bool on) => rust.lock(statePath: statePath, stateKey: stateKey, user: c.user, on_: on);
+
+  Future<void> grant(Child c, int minutes) =>
+      rust.grant(statePath: statePath, stateKey: stateKey, user: c.user, minutes: minutes);
+
   Future<void> answer(TimeRequest r, {required bool approve, required int minutes}) async {
     await rust.answer(statePath: statePath, stateKey: stateKey, id: r.id, approve: approve, minutes: minutes);
     requests.removeWhere((x) => x.id == r.id);
@@ -291,14 +490,27 @@ class Hub extends ChangeNotifier {
     return at.year == now.year && at.month == now.month && at.day == now.day;
   }
 
-  static Child _child((Color, Color, Color) p, rust.Kid? k, {String? name}) {
+  static Child _child((Color, Color, Color) p, rust.Kid? k, {String? name, rust.Rules? rule}) {
     final used = (k?.usedS.toInt() ?? 0) ~/ 60;
     final leftS = k?.leftS.toInt() ?? -1;
     // leftS < 0: the PC has no rule for this child yet. A limit of 0 is "no time at all".
     final unlimited = leftS < 0;
-    final limit = unlimited ? 0 : used + (leftS + 59) ~/ 60;
+    // Outside allowed hours or locked by a parent, nothing is left, but the day's allowance
+    // still is what it is ("0 min of 1 h 45", not "0 min of 0 min").
+    // ponytail: school/weekend minutes only; per-weekday overrides and extra time not added.
+    final day = rule == null
+        ? 0
+        : (DateTime.now().weekday >= DateTime.saturday ? rule.weekendMinutes : rule.schoolMinutes);
+    final limit = unlimited ? 0 : max(used + (leftS + 59) ~/ 60, (k?.hours ?? false) || (k?.parent ?? false) ? day : 0);
     final over = k?.over ?? false;
+    final parent = k?.parent ?? false;
     return Child(
+      user: k?.user ?? name ?? '',
+      parentLock: parent,
+      blocked: k?.blocked ?? const [],
+      blockedN: k?.blockedN ?? 0,
+      teen: k?.teen ?? false,
+      ai: k?.ai ?? const [],
       name: _display(k?.user ?? name ?? '?'),
       color: p.$1,
       tint: p.$2,
@@ -306,9 +518,19 @@ class Hub extends ChangeNotifier {
       usedMin: used,
       limitMin: limit,
       locked: over,
-      note: unlimited ? '${hm(used)} used · no limit' : '${hm(used)} of ${hm(limit)} used',
+      note: k?.teen == true
+          ? '${hm(used)} used today'
+          : (unlimited ? '${hm(used)} used · no limit' : '${hm(used)} of ${hm(limit)} used'),
       // Older PCs don't say why: plain "Locked" then.
-      pill: over ? (k?.hours == true ? 'Outside allowed hours' : (k == null ? 'Locked' : 'Limit reached')) : (unlimited ? 'No limit' : '${hm(limit - used)} left'),
+      pill: over
+          ? (parent
+                ? 'Locked by a parent'
+                : k?.allowed == true
+                ? 'Allowed apps only'
+                : k?.hours == true
+                ? 'Outside allowed hours'
+                : (k == null ? 'Locked' : 'Limit reached'))
+          : (k?.teen == true ? 'Teen mode' : (unlimited ? 'No limit' : '${hm(limit - used)} left')),
     );
   }
 

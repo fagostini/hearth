@@ -1,0 +1,11 @@
+post_install() {
+  echo "Start the module with:  sudo systemctl enable --now hearth-learning"
+}
+
+post_upgrade() {
+  systemctl try-restart hearth-learning 2>/dev/null || true
+}
+
+pre_remove() {
+  systemctl disable --now hearth-learning 2>/dev/null || true
+}

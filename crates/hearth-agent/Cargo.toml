@@ -10,4 +10,5 @@ description = "Hearth parental controls: per-user agent (notifications, asking f
 [dependencies]
 futures-util = "0.3.34"
 tokio = { version = "1.54.1", features = ["rt", "macros", "time"] }
+serde_json = "1.0.154"
 zbus = { version = "6.5.0", default-features = false, features = ["tokio", "proxy"] }

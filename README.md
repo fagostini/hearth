@@ -24,11 +24,15 @@
 
 ## Features
 
-- **Screen time:** a daily limit and allowed hours per child, counted only while the child is actually using the PC (idle time doesn't count). When time runs out the session locks, then logs out.
+- **Screen time:** a daily limit and allowed hours per child, counted only while the child is actually using the PC (idle time doesn't count). When time runs out the session locks and the apps pause (frozen, nothing lost) until there is time again; with `on_limit = "logout"`, or on desktops that don't run apps in their own units, it logs out instead.
 - **Per-app limits:** minutes per day for single apps (native, Flatpak and Snap), or block an app entirely.
 - **Web filtering:** SafeSearch and blocked sites per child, through a built-in DNS resolver that applies only to that child's account.
 - **Asking for more time:** the child asks from the PC; the parent gets a notification on their phone and answers with one tap.
-- **Parent app (Android):** today's usage, a 7-day history, rules and requests, live from the PC.
+- **Teen mode:** per child, the daily time and app limits only warn: the teen sets their own daily goal ("My screen time" → Set my goal) and gets one note when they reach it. Allowed hours and a parent's lock still apply, and the parent app shows totals only: no apps, site names or tamper alerts.
+- **Home network (optional `hearth-network` package):** the PC answers DNS for the home network, so a console, TV or school laptop (by MAC address) gets a child's web rules and a bedtime when its internet stops. Point your router's DHCP DNS server at the PC and let port 53 in through its firewall. DNS only: a device with its own DNS server set, or using IPv6 DNS, gets around it.
+- **Tutor (optional `hearth-tutor` package, needs [Ollama](https://ollama.com) on the PC):** a tutor on a local model, limited to the topics a parent sets per child. It explains step by step and asks back instead of giving answers; parents read every question and answer on the phone, and get a notification when a question looks worrying or off topic. Children open it as "Ask the tutor". The model is `qwen2.5:7b` (about 5 GB of memory while answering; get it with `ollama pull qwen2.5:7b`). On a PC with less than 8 GB, set `HEARTH_TUTOR_MODEL=llama3.2` in the service: it is smaller but makes more mistakes, maths included, and sometimes gives the final answer despite being told not to (3 times in 10 homework questions in testing). Any model can be wrong. It doesn't grade or assess children.
+- **AI chat oversight:** Today shows which AI chat services (ChatGPT, Character.AI, Gemini and others) each child used — names only, never what was said; the "AI chatbots" web category blocks them.
+- **Parent app (Android, and Linux desktop):** today's usage, a 7-day history, rules and requests, live from the PC. On a Linux desktop it pairs by typing the code that `hearthd setup` shows, and notifies while it's running (no wake-ups while closed).
 
 > [!NOTE]
 > Early release (0.1). Tested on Ubuntu 24.04 with KDE Plasma and GNOME, and with an Android phone.
@@ -38,11 +42,13 @@
 Download the `.deb` (Ubuntu/Debian), `.rpm` (Fedora) and the parent app `.apk` from the [latest release](https://github.com/fagostini/hearth/releases/latest). Arch users can build from `packaging/aur/PKGBUILD`, or build everything from source (see [Build](#build)). Then:
 
 ```sh
-sudo apt install ./hearth_0.1.3-1_amd64.deb     # or: sudo dnf install ./hearth-0.1.3-1.x86_64.rpm
+sudo apt install ./hearth_0.2.0-1_amd64.deb     # or: sudo dnf install ./hearth-0.2.0-1.x86_64.rpm
 sudo hearthd setup
 ```
 
 `hearthd setup` asks which accounts belong to children (or creates them), sets their first rules, turns on web filtering, starts Hearth and shows a QR code for the parent app. Install the `.apk` on your phone and scan the code.
+
+Setting up a PC just for the children (a refurbished laptop, say)? `sudo hearthd setup --kid-pc` also installs GCompris, Tux Paint and KTouch from Flathub, keeps them open when time is up, and turns off GNOME Parental Controls' own screen time limits so the two don't fight.
 
 > [!IMPORTANT]
 > Children's accounts must not be administrators.
@@ -62,6 +68,10 @@ Web filtering works through DNS, so setup also turns off browsers' own encrypted
 
 Lost a phone? `sudo hearthd phones` lists the paired ones; `sudo hearthd unpair <key>` removes one, after which it can neither see nor change anything on the PC.
 
+Phone not at hand, or the relay down? At the PC, as a parent: `sudo hearthd grant <child> <minutes>` gives extra time today, `sudo hearthd lock <child>` / `unlock <child>` locks or frees today. `sudo hearthd pin` sets a parent PIN (4-12 digits): typed in the child's "My screen time" window, it gives more time there without the phone. Five wrong guesses block it for 15 minutes, and every use is reported to the paired phones.
+
+Your data: everything Hearth keeps is on this PC, nowhere else (the relay only passes on encrypted messages it can't read). `sudo hearthd export > hearth-export.json` writes all of it as JSON: the config, every database table (usage, rules, extra time, locks, the audit list, learned programs), the paired phones and today's blocked sites. The parent PIN appears only as "set". To delete everything, remove the package with purge (`sudo apt purge hearth`), or by hand: stop `hearthd` and `hearth-dns`, then `sudo rm -rf /etc/hearth /var/lib/hearth /var/lib/private/hearth-dns`. On the phone, uninstalling the app deletes its copy.
+
 Each child needs their own Linux account, without admin rights.
 
 ## Build
@@ -73,6 +83,7 @@ cargo build --release -p hearthd -p hearth-agent
 cargo deb -p hearthd --no-build             # .deb  (cargo install cargo-deb)
 cargo generate-rpm -p crates/hearthd        # .rpm  (cargo install cargo-generate-rpm)
 cd app && flutter build apk                 # parent app
+cd app && flutter build linux --release     # parent app for a Linux desktop (needs GTK 3 and libsecret dev files)
 ```
 
 `data/` has the systemd units, D-Bus policy, autostart entry and an example `hearthd.toml`.

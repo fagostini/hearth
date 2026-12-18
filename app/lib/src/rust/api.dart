@@ -9,30 +9,122 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'api.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `key`, `to_msg`
+// These functions are ignored because they are not marked as `pub`: `cache_path`, `key`, `remember`, `to_msg`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `from`, `from`
 
 bool isPaired({required String statePath, required List<int> stateKey}) =>
-    RustLib.instance.api.crateApiIsPaired(statePath: statePath, stateKey: stateKey);
+    RustLib.instance.api.crateApiIsPaired(
+      statePath: statePath,
+      stateKey: stateKey,
+    );
 
 Future<void> pair({
   required String statePath,
   required List<int> stateKey,
   required String qr,
   required String phoneName,
-}) => RustLib.instance.api.crateApiPair(statePath: statePath, stateKey: stateKey, qr: qr, phoneName: phoneName);
+}) => RustLib.instance.api.crateApiPair(
+  statePath: statePath,
+  stateKey: stateKey,
+  qr: qr,
+  phoneName: phoneName,
+);
 
-Future<void> requestStatus({required String statePath, required List<int> stateKey}) =>
-    RustLib.instance.api.crateApiRequestStatus(statePath: statePath, stateKey: stateKey);
+/// Tell the PC which protocol version and modules (`caps`, e.g. "learning.v1") this app
+/// understands. The PC answers with its own (`Msg::Hello`); an older PC doesn't answer,
+/// which means protocol 1.
+Future<void> hello({
+  required String statePath,
+  required List<int> stateKey,
+  required List<String> caps,
+}) => RustLib.instance.api.crateApiHello(
+  statePath: statePath,
+  stateKey: stateKey,
+  caps: caps,
+);
 
-Future<void> requestHistory({required String statePath, required List<int> stateKey}) =>
-    RustLib.instance.api.crateApiRequestHistory(statePath: statePath, stateKey: stateKey);
+/// Send a module's message to the PC. `payload` is JSON.
+Future<void> sendModule({
+  required String statePath,
+  required List<int> stateKey,
+  required String id,
+  required int v,
+  required String payload,
+}) => RustLib.instance.api.crateApiSendModule(
+  statePath: statePath,
+  stateKey: stateKey,
+  id: id,
+  v: v,
+  payload: payload,
+);
 
-Future<void> requestRules({required String statePath, required List<int> stateKey}) =>
-    RustLib.instance.api.crateApiRequestRules(statePath: statePath, stateKey: stateKey);
+Future<void> requestStatus({
+  required String statePath,
+  required List<int> stateKey,
+}) => RustLib.instance.api.crateApiRequestStatus(
+  statePath: statePath,
+  stateKey: stateKey,
+);
 
-Future<void> setRules({required String statePath, required List<int> stateKey, required Rules rules}) =>
-    RustLib.instance.api.crateApiSetRules(statePath: statePath, stateKey: stateKey, rules: rules);
+Future<void> requestHistory({
+  required String statePath,
+  required List<int> stateKey,
+}) => RustLib.instance.api.crateApiRequestHistory(
+  statePath: statePath,
+  stateKey: stateKey,
+);
+
+Future<void> requestAudit({
+  required String statePath,
+  required List<int> stateKey,
+}) => RustLib.instance.api.crateApiRequestAudit(
+  statePath: statePath,
+  stateKey: stateKey,
+);
+
+Future<void> requestRules({
+  required String statePath,
+  required List<int> stateKey,
+}) => RustLib.instance.api.crateApiRequestRules(
+  statePath: statePath,
+  stateKey: stateKey,
+);
+
+Future<void> setRules({
+  required String statePath,
+  required List<int> stateKey,
+  required Rules rules,
+}) => RustLib.instance.api.crateApiSetRules(
+  statePath: statePath,
+  stateKey: stateKey,
+  rules: rules,
+);
+
+/// Lock a child for the rest of today, or lift that lock (protocol 3).
+Future<void> lock({
+  required String statePath,
+  required List<int> stateKey,
+  required String user,
+  required bool on_,
+}) => RustLib.instance.api.crateApiLock(
+  statePath: statePath,
+  stateKey: stateKey,
+  user: user,
+  on_: on_,
+);
+
+/// Extra time today without a request (protocol 3).
+Future<void> grant({
+  required String statePath,
+  required List<int> stateKey,
+  required String user,
+  required int minutes,
+}) => RustLib.instance.api.crateApiGrant(
+  statePath: statePath,
+  stateKey: stateKey,
+  user: user,
+  minutes: minutes,
+);
 
 Future<void> answer({
   required String statePath,
@@ -48,19 +140,50 @@ Future<void> answer({
   minutes: minutes,
 );
 
-/// Stream of messages from the PC. Runs until the Dart side stops listening.
-Stream<Msg> listen({required String statePath, required List<int> stateKey}) =>
-    RustLib.instance.api.crateApiListen(statePath: statePath, stateKey: stateKey);
+Future<Cached> cached({
+  required String statePath,
+  required List<int> stateKey,
+}) => RustLib.instance.api.crateApiCached(
+  statePath: statePath,
+  stateKey: stateKey,
+);
 
-Future<void> setPush({required String statePath, required List<int> stateKey, String? endpoint}) =>
-    RustLib.instance.api.crateApiSetPush(statePath: statePath, stateKey: stateKey, endpoint: endpoint);
+/// Forget it (after pairing with a possibly different PC).
+Future<void> forgetCache({required String statePath}) =>
+    RustLib.instance.api.crateApiForgetCache(statePath: statePath);
+
+Stream<Msg> listen({required String statePath, required List<int> stateKey}) =>
+    RustLib.instance.api.crateApiListen(
+      statePath: statePath,
+      stateKey: stateKey,
+    );
+
+Future<void> setPush({
+  required String statePath,
+  required List<int> stateKey,
+  String? endpoint,
+}) => RustLib.instance.api.crateApiSetPush(
+  statePath: statePath,
+  stateKey: stateKey,
+  endpoint: endpoint,
+);
 
 /// Decrypt a message that arrived by push while the app was closed.
-Future<Msg?> openPush({required String statePath, required List<int> stateKey, required List<int> payload}) =>
-    RustLib.instance.api.crateApiOpenPush(statePath: statePath, stateKey: stateKey, payload: payload);
+Future<Msg?> openPush({
+  required String statePath,
+  required List<int> stateKey,
+  required List<int> payload,
+}) => RustLib.instance.api.crateApiOpenPush(
+  statePath: statePath,
+  stateKey: stateKey,
+  payload: payload,
+);
 
 /// What the PC sent since the app last heard from the relay (hourly background check).
-Future<List<Msg>> poll({required String statePath, required List<int> stateKey}) =>
+Future<List<Msg>> poll({
+  required String statePath,
+  required List<int> stateKey,
+}) =>
     RustLib.instance.api.crateApiPoll(statePath: statePath, stateKey: stateKey);
 
 class AppRule {
@@ -77,7 +200,10 @@ class AppRule {
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
-      other is AppRule && runtimeType == other.runtimeType && app == other.app && minutes == other.minutes;
+      other is AppRule &&
+          runtimeType == other.runtimeType &&
+          app == other.app &&
+          minutes == other.minutes;
 }
 
 class AppUse {
@@ -92,7 +218,61 @@ class AppUse {
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
-      other is AppUse && runtimeType == other.runtimeType && app == other.app && seconds == other.seconds;
+      other is AppUse &&
+          runtimeType == other.runtimeType &&
+          app == other.app &&
+          seconds == other.seconds;
+}
+
+/// One parent action on the PC (protocol 8); see hearth_core::AuditEntry.
+class AuditItem {
+  final PlatformInt64 at;
+  final String who;
+  final String kind;
+  final String user;
+  final int n;
+
+  const AuditItem({
+    required this.at,
+    required this.who,
+    required this.kind,
+    required this.user,
+    required this.n,
+  });
+
+  @override
+  int get hashCode =>
+      at.hashCode ^ who.hashCode ^ kind.hashCode ^ user.hashCode ^ n.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AuditItem &&
+          runtimeType == other.runtimeType &&
+          at == other.at &&
+          who == other.who &&
+          kind == other.kind &&
+          user == other.user &&
+          n == other.n;
+}
+
+/// What `remember` kept: when the last status came (unix seconds, 0 = never) and the messages.
+class Cached {
+  final PlatformInt64 at;
+  final List<Msg> msgs;
+
+  const Cached({required this.at, required this.msgs});
+
+  @override
+  int get hashCode => at.hashCode ^ msgs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Cached &&
+          runtimeType == other.runtimeType &&
+          at == other.at &&
+          msgs == other.msgs;
 }
 
 class ChildHistory {
@@ -100,7 +280,11 @@ class ChildHistory {
   final List<DayUse> days;
   final List<AppUse> apps;
 
-  const ChildHistory({required this.user, required this.days, required this.apps});
+  const ChildHistory({
+    required this.user,
+    required this.days,
+    required this.apps,
+  });
 
   @override
   int get hashCode => user.hashCode ^ days.hashCode ^ apps.hashCode;
@@ -121,10 +305,16 @@ class DayUse {
   final PlatformInt64 extraS;
   final PlatformInt64 limitS;
 
-  const DayUse({required this.date, required this.usedS, required this.extraS, required this.limitS});
+  const DayUse({
+    required this.date,
+    required this.usedS,
+    required this.extraS,
+    required this.limitS,
+  });
 
   @override
-  int get hashCode => date.hashCode ^ usedS.hashCode ^ extraS.hashCode ^ limitS.hashCode;
+  int get hashCode =>
+      date.hashCode ^ usedS.hashCode ^ extraS.hashCode ^ limitS.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -135,6 +325,25 @@ class DayUse {
           usedS == other.usedS &&
           extraS == other.extraS &&
           limitS == other.limitS;
+}
+
+/// A Steam game: id "steam:" plus its AppId.
+class Game {
+  final String id;
+  final String name;
+
+  const Game({required this.id, required this.name});
+
+  @override
+  int get hashCode => id.hashCode ^ name.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Game &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name;
 }
 
 /// One child's status as the PC reported it.
@@ -149,10 +358,49 @@ class Kid {
   /// Over because it's outside the allowed hours (not the daily limit).
   final bool hours;
 
-  const Kid({required this.user, required this.usedS, required this.leftS, required this.over, required this.hours});
+  /// Over because a parent locked it for today.
+  final bool parent;
+
+  /// Time used up; only the always-allowed apps stay open.
+  final bool allowed;
+
+  /// Blocklist sites looked up today, most often first (at most 10), and how many in all.
+  final List<String> blocked;
+  final int blockedN;
+
+  /// Teen mode (protocol 10): limits only warn; the PC sends totals only.
+  final bool teen;
+
+  /// AI chat services used today (protocol 11): names only, never what was said.
+  final List<String> ai;
+
+  const Kid({
+    required this.user,
+    required this.usedS,
+    required this.leftS,
+    required this.over,
+    required this.hours,
+    required this.parent,
+    required this.allowed,
+    required this.blocked,
+    required this.blockedN,
+    required this.teen,
+    required this.ai,
+  });
 
   @override
-  int get hashCode => user.hashCode ^ usedS.hashCode ^ leftS.hashCode ^ over.hashCode ^ hours.hashCode;
+  int get hashCode =>
+      user.hashCode ^
+      usedS.hashCode ^
+      leftS.hashCode ^
+      over.hashCode ^
+      hours.hashCode ^
+      parent.hashCode ^
+      allowed.hashCode ^
+      blocked.hashCode ^
+      blockedN.hashCode ^
+      teen.hashCode ^
+      ai.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -163,7 +411,13 @@ class Kid {
           usedS == other.usedS &&
           leftS == other.leftS &&
           over == other.over &&
-          hours == other.hours;
+          hours == other.hours &&
+          parent == other.parent &&
+          allowed == other.allowed &&
+          blocked == other.blocked &&
+          blockedN == other.blockedN &&
+          teen == other.teen &&
+          ai == other.ai;
 }
 
 @freezed
@@ -171,13 +425,43 @@ sealed class Msg with _$Msg {
   const Msg._();
 
   const factory Msg.status({required List<Kid> children}) = Msg_Status;
-  const factory Msg.request({required String id, required String user, required int minutes, required String reason}) =
-      Msg_Request;
-  const factory Msg.history({required List<ChildHistory> children}) = Msg_History;
+  const factory Msg.request({
+    required String id,
+    required String user,
+    required int minutes,
+    required String reason,
+  }) = Msg_Request;
+  const factory Msg.history({required List<ChildHistory> children}) =
+      Msg_History;
   const factory Msg.rules({required List<Rules> children}) = Msg_Rules;
 
   /// Something the PC wants the parent to read (e.g. why a change was refused).
   const factory Msg.notice({required String text}) = Msg_Notice;
+
+  /// A child seems to be getting around the rules (protocol 5).
+  const factory Msg.alert({
+    required String user,
+    required String kind,
+    required String app,
+  }) = Msg_Alert;
+
+  /// Parent actions, newest first (protocol 8). `new`: just done on another phone or at
+  /// the PC; else the answer to `request_audit`.
+  const factory Msg.audit({
+    required List<AuditItem> entries,
+    required bool fresh,
+  }) = Msg_Audit;
+
+  /// The PC's answer to `hello`: its protocol version and the modules it has.
+  const factory Msg.hello({required int proto, required List<String> caps}) =
+      Msg_Hello;
+
+  /// A module's message; `payload` is JSON.
+  const factory Msg.module({
+    required String id,
+    required int v,
+    required String payload,
+  }) = Msg_Module;
 
   /// Connected to the relay again.
   const factory Msg.online() = Msg_Online;
@@ -195,6 +479,21 @@ class Rules {
   final List<AppRule> apps;
   final WebRule? web;
 
+  /// Apps that stay open once the daily time is used up (protocol 4).
+  final List<String> allowed;
+
+  /// Only `allowed` apps run, all day (protocol 7).
+  final bool appsOnly;
+
+  /// The child's installed Steam games (protocol 9), to offer as apps to limit.
+  final List<Game> games;
+
+  /// Teen mode (protocol 10).
+  final bool teen;
+
+  /// "YYYY-MM": teen mode switches itself on from that month; "" = none.
+  final String teenFrom;
+
   const Rules({
     required this.user,
     required this.schoolMinutes,
@@ -203,6 +502,11 @@ class Rules {
     this.weekendWindow,
     required this.apps,
     this.web,
+    required this.allowed,
+    required this.appsOnly,
+    required this.games,
+    required this.teen,
+    required this.teenFrom,
   });
 
   @override
@@ -213,7 +517,12 @@ class Rules {
       schoolWindow.hashCode ^
       weekendWindow.hashCode ^
       apps.hashCode ^
-      web.hashCode;
+      web.hashCode ^
+      allowed.hashCode ^
+      appsOnly.hashCode ^
+      games.hashCode ^
+      teen.hashCode ^
+      teenFrom.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -226,20 +535,49 @@ class Rules {
           schoolWindow == other.schoolWindow &&
           weekendWindow == other.weekendWindow &&
           apps == other.apps &&
-          web == other.web;
+          web == other.web &&
+          allowed == other.allowed &&
+          appsOnly == other.appsOnly &&
+          games == other.games &&
+          teen == other.teen &&
+          teenFrom == other.teenFrom;
 }
 
 class WebRule {
   final bool safesearch;
   final List<String> block;
 
-  const WebRule({required this.safesearch, required this.block});
+  /// Ready-made lists: "adult", "gambling", "social", "malware" (protocol 6).
+  final List<String> categories;
+
+  /// Allowlist mode: only `allow` sites resolve (protocol 7).
+  final bool allowOnly;
+  final List<String> allow;
+
+  const WebRule({
+    required this.safesearch,
+    required this.block,
+    required this.categories,
+    required this.allowOnly,
+    required this.allow,
+  });
 
   @override
-  int get hashCode => safesearch.hashCode ^ block.hashCode;
+  int get hashCode =>
+      safesearch.hashCode ^
+      block.hashCode ^
+      categories.hashCode ^
+      allowOnly.hashCode ^
+      allow.hashCode;
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
-      other is WebRule && runtimeType == other.runtimeType && safesearch == other.safesearch && block == other.block;
+      other is WebRule &&
+          runtimeType == other.runtimeType &&
+          safesearch == other.safesearch &&
+          block == other.block &&
+          categories == other.categories &&
+          allowOnly == other.allowOnly &&
+          allow == other.allow;
 }

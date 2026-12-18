@@ -12,13 +12,15 @@ anyhow = "1.0.104"
 base64 = "0.23.1"
 chrono = "0.4.45"
 evdev = { version = "0.13.2", features = ["tokio"] }
-hearth-core = { version = "0.1.3", path = "../hearth-core" }
+hearth-core = { version = "0.2.0", path = "../hearth-core" }
 hickory-proto = { version = "0.26.3", default-features = false, features = ["std"] }
 libc = "0.2.191"
 qrcode = "0.15.0"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
+sha2 = "0.11.1"
+getrandom = "0.4.3"
 tokio = { version = "1.54.1", features = ["rt", "macros", "time", "net", "io-util", "process", "sync"] }
 toml = "1.2.2"
 tracing = "0.1.44"
@@ -31,6 +33,8 @@ zbus = { version = "6.5.0", default-features = false, features = ["tokio", "prox
 name = "hearth"
 section = "admin"
 depends = "$auto, nftables, sudo"
+# The child's "My screen time" window (hearth-agent --show) is a zenity or kdialog dialog.
+recommends = "zenity | kdialog"
 extended-description = """\
 Screen time limits, allowed hours, per-app limits and web filtering for children's \
 accounts on a family PC, with a parent app for the phone (time requests, rules, \
@@ -40,6 +44,7 @@ assets = [
     ["target/release/hearth-agent", "usr/bin/", "755"],
     ["../../data/dbus/org.hearth.Daemon1.conf", "usr/share/dbus-1/system.d/", "644"],
     ["../../data/autostart/org.hearth.Agent.desktop", "etc/xdg/autostart/", "644"],
+    ["../../data/applications/org.hearth.Status.desktop", "usr/share/applications/", "644"],
     ["../../data/hearthd.toml.example", "usr/share/doc/hearth/", "644"],
     ["../../README.md", "usr/share/doc/hearth/", "644"],
 ]
@@ -54,6 +59,7 @@ systemd-units = [
 name = "hearth"
 summary = "Parental controls for Linux family PCs"
 requires = { nftables = "*", sudo = "*" }
+recommends = { zenity = "*" } # KDE spins ship kdialog, which --show also uses
 post_install_script = "packaging/rpm/post_install.sh"
 pre_uninstall_script = "packaging/rpm/pre_uninstall.sh"
 assets = [
@@ -63,6 +69,7 @@ assets = [
     { source = "data/systemd/hearth-dns.service", dest = "/usr/lib/systemd/system/hearth-dns.service", mode = "644" },
     { source = "data/dbus/org.hearth.Daemon1.conf", dest = "/usr/share/dbus-1/system.d/org.hearth.Daemon1.conf", mode = "644" },
     { source = "data/autostart/org.hearth.Agent.desktop", dest = "/etc/xdg/autostart/org.hearth.Agent.desktop", mode = "644", config = true },
+    { source = "data/applications/org.hearth.Status.desktop", dest = "/usr/share/applications/org.hearth.Status.desktop", mode = "644" },
     { source = "data/hearthd.toml.example", dest = "/usr/share/doc/hearth/hearthd.toml.example", mode = "644", doc = true },
     { source = "README.md", dest = "/usr/share/doc/hearth/README.md", mode = "644", doc = true },
     { source = "LICENSE", dest = "/usr/share/licenses/hearth/LICENSE", mode = "644", doc = true },

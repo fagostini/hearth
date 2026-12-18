@@ -1,0 +1,11 @@
+post_install() {
+  echo "Start the module with:  sudo systemctl enable --now hearth-network"
+}
+
+post_upgrade() {
+  systemctl try-restart hearth-network 2>/dev/null || true
+}
+
+pre_remove() {
+  systemctl disable --now hearth-network 2>/dev/null || true
+}

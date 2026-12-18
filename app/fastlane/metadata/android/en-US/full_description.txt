@@ -1,0 +1,21 @@
+Hearth is the parent app for Hearth, parental controls for Linux family PCs. Install Hearth on the PC (Ubuntu, Debian, Fedora, Arch), pair this app once by scanning a QR code, and manage each child's screen time from your phone.
+
+<b>On the PC</b>
+<ul>
+<li>A daily limit and allowed hours for each child. Only time the child actually uses the PC counts; idle time doesn't. When time runs out the session locks, then logs out.</li>
+<li>Daily minutes for single apps (native, Flatpak and Snap), or block an app entirely.</li>
+<li>SafeSearch and blocked sites for each child, through a DNS resolver that applies only to that child's account.</li>
+</ul>
+
+<b>On your phone</b>
+<ul>
+<li>Today: each child's time used and left.</li>
+<li>Requests: the child asks for more time on the PC; you get a notification and answer with one tap, giving what they asked or a different amount.</li>
+<li>Week: 7 days of usage and the most used apps.</li>
+<li>Rules: limits, allowed hours, app limits and web filtering, changed from the phone.</li>
+</ul>
+
+<b>Private by design</b>
+The PC and the phone talk end to end encrypted (X25519 and XChaCha20-Poly1305) through an ntfy relay: ntfy.sh by default, or your own server. The relay only sees sealed messages, never names, times or requests. No account, no tracking, no Google services. Notifications reach a closed app through UnifiedPush (for example the ntfy app).
+
+You need the Hearth PC software for this app to do anything: see the project page for downloads and setup ("sudo hearthd setup" shows the pairing QR code).

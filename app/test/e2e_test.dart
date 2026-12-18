@@ -73,7 +73,18 @@ void main() {
         schoolWindow: before.schoolWindow,
         weekendWindow: before.weekendWindow,
         apps: before.apps,
-        web: rust.WebRule(safesearch: true, block: ['example.org']),
+        web: rust.WebRule(
+          safesearch: true,
+          block: ['example.org'],
+          categories: const [],
+          allowOnly: false,
+          allow: const [],
+        ),
+        allowed: before.allowed,
+        appsOnly: before.appsOnly,
+        games: const [],
+        teen: false,
+        teenFrom: '',
       );
       hub.rules.remove(user); // so we wait for the PC's answer, not our own copy
       await rust.setRules(statePath: hub.statePath, stateKey: hub.stateKey, rules: want);
@@ -89,6 +100,11 @@ void main() {
         weekendWindow: null,
         apps: const [],
         web: null,
+        allowed: const [],
+        appsOnly: false,
+        games: const [],
+        teen: false,
+        teenFrom: '',
       );
       await rust.setRules(statePath: hub.statePath, stateKey: hub.stateKey, rules: bad);
       await until(() => hub.notice != null, 'refusal notice');

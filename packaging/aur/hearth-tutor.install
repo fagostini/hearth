@@ -1,0 +1,11 @@
+post_install() {
+  echo "Start the module with:  sudo systemctl enable --now hearth-tutor"
+}
+
+post_upgrade() {
+  systemctl try-restart hearth-tutor 2>/dev/null || true
+}
+
+pre_remove() {
+  systemctl disable --now hearth-tutor 2>/dev/null || true
+}

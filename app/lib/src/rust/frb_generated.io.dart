@@ -37,6 +37,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AppUse dco_decode_app_use(dynamic raw);
 
   @protected
+  AuditItem dco_decode_audit_item(dynamic raw);
+
+  @protected
   bool dco_decode_bool(dynamic raw);
 
   @protected
@@ -49,10 +52,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   WebRule dco_decode_box_autoadd_web_rule(dynamic raw);
 
   @protected
+  Cached dco_decode_cached(dynamic raw);
+
+  @protected
   ChildHistory dco_decode_child_history(dynamic raw);
 
   @protected
   DayUse dco_decode_day_use(dynamic raw);
+
+  @protected
+  Game dco_decode_game(dynamic raw);
 
   @protected
   PlatformInt64 dco_decode_i_64(dynamic raw);
@@ -70,10 +79,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<AppUse> dco_decode_list_app_use(dynamic raw);
 
   @protected
+  List<AuditItem> dco_decode_list_audit_item(dynamic raw);
+
+  @protected
   List<ChildHistory> dco_decode_list_child_history(dynamic raw);
 
   @protected
   List<DayUse> dco_decode_list_day_use(dynamic raw);
+
+  @protected
+  List<Game> dco_decode_list_game(dynamic raw);
 
   @protected
   List<Kid> dco_decode_list_kid(dynamic raw);
@@ -106,6 +121,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Rules dco_decode_rules(dynamic raw);
 
   @protected
+  int dco_decode_u_16(dynamic raw);
+
+  @protected
   int dco_decode_u_32(dynamic raw);
 
   @protected
@@ -121,7 +139,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
 
   @protected
-  RustStreamSink<Msg> sse_decode_StreamSink_msg_Sse(SseDeserializer deserializer);
+  RustStreamSink<Msg> sse_decode_StreamSink_msg_Sse(
+    SseDeserializer deserializer,
+  );
 
   @protected
   String sse_decode_String(SseDeserializer deserializer);
@@ -131,6 +151,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AppUse sse_decode_app_use(SseDeserializer deserializer);
+
+  @protected
+  AuditItem sse_decode_audit_item(SseDeserializer deserializer);
 
   @protected
   bool sse_decode_bool(SseDeserializer deserializer);
@@ -145,10 +168,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   WebRule sse_decode_box_autoadd_web_rule(SseDeserializer deserializer);
 
   @protected
+  Cached sse_decode_cached(SseDeserializer deserializer);
+
+  @protected
   ChildHistory sse_decode_child_history(SseDeserializer deserializer);
 
   @protected
   DayUse sse_decode_day_use(SseDeserializer deserializer);
+
+  @protected
+  Game sse_decode_game(SseDeserializer deserializer);
 
   @protected
   PlatformInt64 sse_decode_i_64(SseDeserializer deserializer);
@@ -166,10 +195,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<AppUse> sse_decode_list_app_use(SseDeserializer deserializer);
 
   @protected
-  List<ChildHistory> sse_decode_list_child_history(SseDeserializer deserializer);
+  List<AuditItem> sse_decode_list_audit_item(SseDeserializer deserializer);
+
+  @protected
+  List<ChildHistory> sse_decode_list_child_history(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<DayUse> sse_decode_list_day_use(SseDeserializer deserializer);
+
+  @protected
+  List<Game> sse_decode_list_game(SseDeserializer deserializer);
 
   @protected
   List<Kid> sse_decode_list_kid(SseDeserializer deserializer);
@@ -202,6 +239,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Rules sse_decode_rules(SseDeserializer deserializer);
 
   @protected
+  int sse_decode_u_16(SseDeserializer deserializer);
+
+  @protected
   int sse_decode_u_32(SseDeserializer deserializer);
 
   @protected
@@ -217,10 +257,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int sse_decode_i_32(SseDeserializer deserializer);
 
   @protected
-  void sse_encode_AnyhowException(AnyhowException self, SseSerializer serializer);
+  void sse_encode_AnyhowException(
+    AnyhowException self,
+    SseSerializer serializer,
+  );
 
   @protected
-  void sse_encode_StreamSink_msg_Sse(RustStreamSink<Msg> self, SseSerializer serializer);
+  void sse_encode_StreamSink_msg_Sse(
+    RustStreamSink<Msg> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_String(String self, SseSerializer serializer);
@@ -230,6 +276,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_app_use(AppUse self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_audit_item(AuditItem self, SseSerializer serializer);
 
   @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
@@ -244,10 +293,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_web_rule(WebRule self, SseSerializer serializer);
 
   @protected
+  void sse_encode_cached(Cached self, SseSerializer serializer);
+
+  @protected
   void sse_encode_child_history(ChildHistory self, SseSerializer serializer);
 
   @protected
   void sse_encode_day_use(DayUse self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_game(Game self, SseSerializer serializer);
 
   @protected
   void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer);
@@ -265,10 +320,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_app_use(List<AppUse> self, SseSerializer serializer);
 
   @protected
-  void sse_encode_list_child_history(List<ChildHistory> self, SseSerializer serializer);
+  void sse_encode_list_audit_item(
+    List<AuditItem> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_child_history(
+    List<ChildHistory> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_day_use(List<DayUse> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_game(List<Game> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_kid(List<Kid> self, SseSerializer serializer);
@@ -280,7 +347,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_prim_u_8_loose(List<int> self, SseSerializer serializer);
 
   @protected
-  void sse_encode_list_prim_u_8_strict(Uint8List self, SseSerializer serializer);
+  void sse_encode_list_prim_u_8_strict(
+    Uint8List self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_rules(List<Rules> self, SseSerializer serializer);
@@ -295,10 +365,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_box_autoadd_msg(Msg? self, SseSerializer serializer);
 
   @protected
-  void sse_encode_opt_box_autoadd_web_rule(WebRule? self, SseSerializer serializer);
+  void sse_encode_opt_box_autoadd_web_rule(
+    WebRule? self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_rules(Rules self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_u_16(int self, SseSerializer serializer);
 
   @protected
   void sse_encode_u_32(int self, SseSerializer serializer);
@@ -319,11 +395,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 // Section: wire_class
 
 class RustLibWire implements BaseWire {
-  factory RustLibWire.fromExternalLibrary(ExternalLibrary lib) => RustLibWire(lib.ffiDynamicLibrary);
+  factory RustLibWire.fromExternalLibrary(ExternalLibrary lib) =>
+      RustLibWire(lib.ffiDynamicLibrary);
 
   /// Holds the symbol lookup function.
-  final ffi.Pointer<T> Function<T extends ffi.NativeType>(String symbolName) _lookup;
+  final ffi.Pointer<T> Function<T extends ffi.NativeType>(String symbolName)
+  _lookup;
 
   /// The symbols are looked up in [dynamicLibrary].
-  RustLibWire(ffi.DynamicLibrary dynamicLibrary) : _lookup = dynamicLibrary.lookup;
+  RustLibWire(ffi.DynamicLibrary dynamicLibrary)
+    : _lookup = dynamicLibrary.lookup;
 }

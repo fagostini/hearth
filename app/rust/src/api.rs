@@ -17,6 +17,32 @@ pub struct Kid {
     pub over: bool,
     /// Over because it's outside the allowed hours (not the daily limit).
     pub hours: bool,
+    /// Over because a parent locked it for today.
+    pub parent: bool,
+    /// Time used up; only the always-allowed apps stay open.
+    pub allowed: bool,
+    /// Blocklist sites looked up today, most often first (at most 10), and how many in all.
+    pub blocked: Vec<String>,
+    pub blocked_n: u32,
+    /// Teen mode (protocol 10): limits only warn; the PC sends totals only.
+    pub teen: bool,
+    /// AI chat services used today (protocol 11): names only, never what was said.
+    pub ai: Vec<String>,
+}
+
+/// A Steam game: id "steam:" plus its AppId.
+pub struct Game {
+    pub id: String,
+    pub name: String,
+}
+
+/// One parent action on the PC (protocol 8); see hearth_core::AuditEntry.
+pub struct AuditItem {
+    pub at: i64,
+    pub who: String,
+    pub kind: String,
+    pub user: String,
+    pub n: u32,
 }
 
 pub struct Rules {
@@ -27,6 +53,16 @@ pub struct Rules {
     pub weekend_window: Option<String>,
     pub apps: Vec<AppRule>,
     pub web: Option<WebRule>,
+    /// Apps that stay open once the daily time is used up (protocol 4).
+    pub allowed: Vec<String>,
+    /// Only `allowed` apps run, all day (protocol 7).
+    pub apps_only: bool,
+    /// The child's installed Steam games (protocol 9), to offer as apps to limit.
+    pub games: Vec<Game>,
+    /// Teen mode (protocol 10).
+    pub teen: bool,
+    /// "YYYY-MM": teen mode switches itself on from that month; "" = none.
+    pub teen_from: String,
 }
 
 pub struct AppRule {
@@ -38,6 +74,11 @@ pub struct AppRule {
 pub struct WebRule {
     pub safesearch: bool,
     pub block: Vec<String>,
+    /// Ready-made lists: "adult", "gambling", "social", "malware" (protocol 6).
+    pub categories: Vec<String>,
+    /// Allowlist mode: only `allow` sites resolve (protocol 7).
+    pub allow_only: bool,
+    pub allow: Vec<String>,
 }
 
 pub struct DayUse {
@@ -67,7 +108,18 @@ impl From<hearth_core::Rules> for Rules {
             school_window: r.school_window,
             weekend_window: r.weekend_window,
             apps: r.apps.into_iter().map(|a| AppRule { app: a.app, minutes: a.minutes }).collect(),
-            web: r.web.map(|w| WebRule { safesearch: w.safesearch, block: w.block }),
+            web: r.web.map(|w| WebRule {
+                safesearch: w.safesearch,
+                block: w.block,
+                categories: w.categories.unwrap_or_default(),
+                allow_only: w.allow_only.unwrap_or(false),
+                allow: w.allow.unwrap_or_default(),
+            }),
+            allowed: r.allowed.unwrap_or_default(),
+            apps_only: r.apps_only.unwrap_or(false),
+            games: r.games.unwrap_or_default().into_iter().map(|g| Game { id: g.id, name: g.name }).collect(),
+            teen: r.teen.unwrap_or(false),
+            teen_from: r.teen_from.unwrap_or_default(),
         }
     }
 }
@@ -81,7 +133,18 @@ impl From<Rules> for hearth_core::Rules {
             school_window: r.school_window,
             weekend_window: r.weekend_window,
             apps: r.apps.into_iter().map(|a| hearth_core::AppRule { app: a.app, minutes: a.minutes }).collect(),
-            web: r.web.map(|w| hearth_core::WebRule { safesearch: w.safesearch, block: w.block }),
+            web: r.web.map(|w| hearth_core::WebRule {
+                safesearch: w.safesearch,
+                block: w.block,
+                categories: Some(w.categories),
+                allow_only: Some(w.allow_only),
+                allow: Some(w.allow),
+            }),
+            allowed: Some(r.allowed),
+            apps_only: Some(r.apps_only),
+            games: None, // the PC's list, not sent back
+            teen: Some(r.teen),
+            teen_from: Some(r.teen_from),
         }
     }
 }
@@ -93,6 +156,15 @@ pub enum Msg {
     Rules { children: Vec<Rules> },
     /// Something the PC wants the parent to read (e.g. why a change was refused).
     Notice { text: String },
+    /// A child seems to be getting around the rules (protocol 5).
+    Alert { user: String, kind: String, app: String },
+    /// Parent actions, newest first (protocol 8). `new`: just done on another phone or at
+    /// the PC; else the answer to `request_audit`.
+    Audit { entries: Vec<AuditItem>, fresh: bool },
+    /// The PC's answer to `hello`: its protocol version and the modules it has.
+    Hello { proto: u16, caps: Vec<String> },
+    /// A module's message; `payload` is JSON.
+    Module { id: String, v: u16, payload: String },
     /// Connected to the relay again.
     Online,
     /// Can't reach the relay; retrying.
@@ -112,12 +184,29 @@ pub fn pair(state_path: String, state_key: Vec<u8>, qr: String, phone_name: Stri
     client::pair(Path::new(&state_path), Some(&key(&state_key)?), &qr, &phone_name)
 }
 
+/// Tell the PC which protocol version and modules (`caps`, e.g. "learning.v1") this app
+/// understands. The PC answers with its own (`Msg::Hello`); an older PC doesn't answer,
+/// which means protocol 1.
+pub fn hello(state_path: String, state_key: Vec<u8>, caps: Vec<String>) -> anyhow::Result<()> {
+    client::send(Path::new(&state_path), Some(&key(&state_key)?), Body::Hello { proto: hearth_core::PROTO, caps })
+}
+
+/// Send a module's message to the PC. `payload` is JSON.
+pub fn send_module(state_path: String, state_key: Vec<u8>, id: String, v: u16, payload: String) -> anyhow::Result<()> {
+    let payload = serde_json::from_str(&payload)?;
+    client::send(Path::new(&state_path), Some(&key(&state_key)?), Body::Module { id, v, payload })
+}
+
 pub fn request_status(state_path: String, state_key: Vec<u8>) -> anyhow::Result<()> {
     client::send(Path::new(&state_path), Some(&key(&state_key)?), Body::GetStatus)
 }
 
 pub fn request_history(state_path: String, state_key: Vec<u8>) -> anyhow::Result<()> {
     client::send(Path::new(&state_path), Some(&key(&state_key)?), Body::GetHistory)
+}
+
+pub fn request_audit(state_path: String, state_key: Vec<u8>) -> anyhow::Result<()> {
+    client::send(Path::new(&state_path), Some(&key(&state_key)?), Body::GetAudit)
 }
 
 pub fn request_rules(state_path: String, state_key: Vec<u8>) -> anyhow::Result<()> {
@@ -128,20 +217,79 @@ pub fn set_rules(state_path: String, state_key: Vec<u8>, rules: Rules) -> anyhow
     client::send(Path::new(&state_path), Some(&key(&state_key)?), Body::SetRules { rules: rules.into() })
 }
 
+/// Lock a child for the rest of today, or lift that lock (protocol 3).
+pub fn lock(state_path: String, state_key: Vec<u8>, user: String, on: bool) -> anyhow::Result<()> {
+    client::send(Path::new(&state_path), Some(&key(&state_key)?), Body::Lock { user, on })
+}
+
+/// Extra time today without a request (protocol 3).
+pub fn grant(state_path: String, state_key: Vec<u8>, user: String, minutes: u32) -> anyhow::Result<()> {
+    client::send(Path::new(&state_path), Some(&key(&state_key)?), Body::Grant { user, minutes })
+}
+
 pub fn answer(state_path: String, state_key: Vec<u8>, id: String, approve: bool, minutes: u32) -> anyhow::Result<()> {
     client::send(Path::new(&state_path), Some(&key(&state_key)?), Body::ExtensionReply { id, approve, minutes })
 }
 
 /// Stream of messages from the PC. Runs until the Dart side stops listening.
+/// The PC's last status, rules, week and hello, kept (encrypted like the pairing) so the
+/// app shows them, with their age, while the PC can't be reached.
+fn cache_path(state_path: &str) -> String {
+    format!("{state_path}.cache")
+}
+
+fn remember(state_path: &str, k: &client::StateKey, body: &Body) {
+    let slot = match body {
+        Body::Status { .. } => "status",
+        Body::Rules { .. } => "rules",
+        Body::History { .. } => "history",
+        Body::Hello { .. } => "hello",
+        _ => return,
+    };
+    let path = cache_path(state_path);
+    let mut c: serde_json::Map<String, serde_json::Value> = client::load_file(Path::new(&path), Some(k)).unwrap_or_default();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    if slot == "status" {
+        c.insert("at".into(), now.into());
+    }
+    c.insert(slot.into(), serde_json::to_value(body).unwrap_or_default());
+    let _ = client::save_file(Path::new(&path), Some(k), &c);
+}
+
+/// What `remember` kept: when the last status came (unix seconds, 0 = never) and the messages.
+pub struct Cached {
+    pub at: i64,
+    pub msgs: Vec<Msg>,
+}
+
+pub fn cached(state_path: String, state_key: Vec<u8>) -> anyhow::Result<Cached> {
+    let c: serde_json::Map<String, serde_json::Value> = client::load_file(Path::new(&cache_path(&state_path)), Some(&key(&state_key)?)).unwrap_or_default();
+    let msgs = ["hello", "rules", "history", "status"]
+        .iter()
+        .filter_map(|s| c.get(*s).cloned())
+        .filter_map(|v| serde_json::from_value::<Body>(v).ok())
+        .filter_map(to_msg)
+        .collect();
+    Ok(Cached { at: c.get("at").and_then(|v| v.as_i64()).unwrap_or(0), msgs })
+}
+
+/// Forget it (after pairing with a possibly different PC).
+pub fn forget_cache(state_path: String) {
+    let _ = std::fs::remove_file(cache_path(&state_path));
+}
+
 pub fn listen(state_path: String, state_key: Vec<u8>, sink: StreamSink<Msg>) -> anyhow::Result<()> {
     let sink = &sink;
     let k = key(&state_key)?;
     client::listen(
         Path::new(&state_path),
         Some(&k),
-        |body| match to_msg(body) {
-            Some(msg) => sink.add(msg).is_ok(), // false once Dart has cancelled the stream
-            None => true,
+        |body| {
+            remember(&state_path, &k, &body);
+            match to_msg(body) {
+                Some(msg) => sink.add(msg).is_ok(), // false once Dart has cancelled the stream
+                None => true,
+            }
         },
         |link| {
             let _ = sink.add(match link {
@@ -158,7 +306,7 @@ fn to_msg(body: Body) -> Option<Msg> {
                 Body::Status { children } => Msg::Status {
                     children: children
                         .into_iter()
-                        .map(|c| Kid { over: c.state == "over", hours: c.reason == "hours", user: c.user, used_s: c.used_s, left_s: c.left_s })
+                        .map(|c| Kid { over: c.state == "over", hours: c.reason == "hours", parent: c.reason == "parent", allowed: c.reason == "allowed", blocked: c.blocked, blocked_n: c.blocked_n, teen: c.teen, ai: c.ai, user: c.user, used_s: c.used_s, left_s: c.left_s })
                         .collect(),
                 },
                 Body::ExtensionRequest { id, user, minutes, reason } => Msg::Request { id, user, minutes, reason },
@@ -174,6 +322,13 @@ fn to_msg(body: Body) -> Option<Msg> {
                 },
                 Body::Rules { children } => Msg::Rules { children: children.into_iter().map(Rules::from).collect() },
                 Body::Notice { text } => Msg::Notice { text },
+                Body::Alert { user, kind, app } => Msg::Alert { user, kind, app },
+                Body::Audit { entries, new } => Msg::Audit {
+                    entries: entries.into_iter().map(|e| AuditItem { at: e.at, who: e.who, kind: e.kind, user: e.user, n: e.n }).collect(),
+                    fresh: new,
+                },
+                Body::Hello { proto, caps } => Msg::Hello { proto, caps },
+                Body::Module { id, v, payload } => Msg::Module { id, v, payload: payload.to_string() },
         _ => return None,
     })
 }
@@ -192,4 +347,29 @@ pub fn open_push(state_path: String, state_key: Vec<u8>, payload: Vec<u8>) -> an
 pub fn poll(state_path: String, state_key: Vec<u8>) -> anyhow::Result<Vec<Msg>> {
     let bodies = client::poll(Path::new(&state_path), Some(&key(&state_key)?))?;
     Ok(bodies.into_iter().filter_map(to_msg).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cache_keeps_the_last_status_encrypted() {
+        let dir = std::env::temp_dir().join(format!("hearth-cache-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let state = dir.join("pairing.bin").to_string_lossy().into_owned();
+        let k = [7u8; 32];
+        let status = |used| Body::Status { children: vec![hearth_core::ChildStatus { user: "mia".into(), used_s: used, ..Default::default() }] };
+        remember(&state, &k, &status(60));
+        remember(&state, &k, &status(120));
+        remember(&state, &k, &Body::GetStatus); // not kept
+        let c = cached(state.clone(), k.to_vec()).unwrap();
+        assert!(c.at > 0);
+        assert!(matches!(&c.msgs[..], [Msg::Status { children }] if children[0].used_s == 120));
+        assert!(!std::fs::read(cache_path(&state)).unwrap().windows(3).any(|w| w == b"mia"), "encrypted");
+        assert!(cached(state.clone(), [8u8; 32].to_vec()).unwrap().msgs.is_empty(), "wrong key: nothing");
+        forget_cache(state.clone());
+        assert!(cached(state, k.to_vec()).unwrap().msgs.is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

@@ -12,6 +12,10 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::{io::BufRead, path::Path, sync::Mutex, time::Duration};
 
 static LOCK: Mutex<()> = Mutex::new(());
+/// Held across sealing and posting, so this phone's messages reach the relay in counter
+/// order (the PC drops one older than the newest it has seen). Separate from LOCK, so a
+/// slow relay holds up other sends but not the listener.
+static SEND: Mutex<()> = Mutex::new(());
 
 #[derive(Serialize, Deserialize)]
 struct State {
@@ -27,12 +31,12 @@ struct State {
 /// Key that encrypts the state file.
 pub type StateKey = [u8; 32];
 
-fn decode(bytes: &[u8], key: Option<&StateKey>) -> Result<State> {
+fn decode<T: DeserializeOwned>(bytes: &[u8], key: Option<&StateKey>) -> Result<T> {
     use chacha20poly1305::{aead::{Aead, KeyInit}, XChaCha20Poly1305, XNonce};
     // Plain JSON: written by a command-line tool, or by an app version before
     // encryption (the next save encrypts it). Tried only after decryption fails: a
     // random nonce starts with '{' once in 256 saves.
-    let plain_json = || -> Result<State> { Ok(serde_json::from_slice(bytes)?) };
+    let plain_json = || -> Result<T> { Ok(serde_json::from_slice(bytes)?) };
     let Some(key) = key else { return plain_json() };
     let opened = (bytes.len() > 24).then(|| bytes.split_at(24)).and_then(|(nonce, data)| {
         XChaCha20Poly1305::new(key.into()).decrypt(&XNonce::from(<[u8; 24]>::try_from(nonce).ok()?), data).ok()
@@ -44,7 +48,7 @@ fn decode(bytes: &[u8], key: Option<&StateKey>) -> Result<State> {
     }
 }
 
-fn encode(st: &State, key: Option<&StateKey>) -> Result<Vec<u8>> {
+fn encode<T: Serialize>(st: &T, key: Option<&StateKey>) -> Result<Vec<u8>> {
     use chacha20poly1305::{aead::{Aead, KeyInit}, XChaCha20Poly1305, XNonce};
     let json = serde_json::to_vec_pretty(st)?;
     let Some(key) = key else { return Ok(json) };
@@ -56,8 +60,19 @@ fn encode(st: &State, key: Option<&StateKey>) -> Result<Vec<u8>> {
     Ok([nonce.as_slice(), &data].concat())
 }
 
+/// Any other small file the app keeps beside the pairing (e.g. the last status), encrypted
+/// with the same key.
+pub fn save_file<T: Serialize>(path: &Path, key: Option<&StateKey>, value: &T) -> Result<()> {
+    crate::replace_file(path, &encode(value, key)?)?;
+    Ok(())
+}
+
+pub fn load_file<T: DeserializeOwned>(path: &Path, key: Option<&StateKey>) -> Result<T> {
+    decode(&std::fs::read(path)?, key)
+}
+
 fn load(path: &Path, key: Option<&StateKey>) -> Result<(State, Identity)> {
-    let st = decode(&std::fs::read(path).context("not paired")?, key)?;
+    let st: State = decode(&std::fs::read(path).context("not paired")?, key)?;
     let key: [u8; 32] = B64.decode(&st.key)?.try_into().map_err(|_| anyhow::anyhow!("bad key"))?;
     Ok((st, Identity::from_bytes(key)))
 }
@@ -75,15 +90,51 @@ pub fn is_paired(path: &Path, key: Option<&StateKey>) -> bool {
     load(path, key).is_ok()
 }
 
-/// Pair with the PC whose QR payload was scanned. Overwrites any earlier pairing.
+/// How long `pair` waits for the PC's first message.
+const PAIR_WAIT: Duration = Duration::from_secs(30);
+
+/// Pair with the PC whose QR payload was scanned, and wait until the PC answers (it sends
+/// its status to a newly paired phone). Only then is the pairing saved, overwriting any
+/// earlier one: an expired or used code (the PC ignores it) or a PC that's off must not
+/// replace a working pairing with a dead one.
 pub fn pair(path: &Path, key: Option<&StateKey>, qr: &str, phone_name: &str) -> Result<()> {
     let offer = PairOffer::from_qr(qr.trim())?;
     let me = Identity::generate();
-    let (req, pc) = PairRequest::new(&me, &offer, phone_name)?;
+    let (req, mut pc) = PairRequest::new(&me, &offer, phone_name)?;
+    let url = format!("{}/{}", offer.relay, offer.topic);
+    let since = now().saturating_sub(5); // a little slack for clock skew with the relay
+    post(&url, serde_json::to_string(&req)?).context("can't reach the relay")?;
+    let deadline = std::time::Instant::now() + PAIR_WAIT;
+    let last = loop {
+        if let Some(id) = first_answer(&url, since, &me, &mut pc)? {
+            break id;
+        }
+        anyhow::ensure!(std::time::Instant::now() < deadline, "no answer from the PC: the code may have expired or been used, or the PC is off");
+        std::thread::sleep(Duration::from_secs(2));
+    };
     let _g = LOCK.lock().unwrap();
-    post(&format!("{}/{}", offer.relay, offer.topic), serde_json::to_string(&req)?)
+    save(path, &State { since: Some(last), key: B64.encode(me.to_bytes()), relay: offer.relay, topic: offer.topic, pc }, key)
+}
+
+/// The relay id of the first message on the topic since `since` (Unix time) that the PC
+/// sent to `me` and that opens. Opening it advances `pc`'s counters, as a saved pairing needs.
+fn first_answer(url: &str, since: u64, me: &Identity, pc: &mut Peer) -> Result<Option<String>> {
+    let resp = ureq::get(format!("{url}/json?poll=1&since={since}"))
+        .config()
+        .timeout_global(Some(Duration::from_secs(15)))
+        .build()
+        .call()
         .context("can't reach the relay")?;
-    save(path, &State { since: None, key: B64.encode(me.to_bytes()), relay: offer.relay, topic: offer.topic, pc }, key)
+    let mine = B64.encode(me.public());
+    for line in std::io::BufReader::new(resp.into_body().into_reader()).lines() {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&line?) else { continue };
+        let (Some("message"), Some(id), Some(text)) = (v["event"].as_str(), v["id"].as_str(), v["message"].as_str()) else { continue };
+        let for_me = serde_json::from_str::<Envelope>(text).is_ok_and(|e| e.from == pc.public && e.to == mine);
+        if for_me && Channel::new(me, pc)?.open::<serde_json::Value>(text).is_ok() {
+            return Ok(Some(id.to_string()));
+        }
+    }
+    Ok(None)
 }
 
 /// Post to the relay with a deadline: an unreachable relay must fail, not hang while
@@ -94,6 +145,7 @@ fn post(url: &str, body: String) -> Result<(), ureq::Error> {
 
 /// Encrypt and send one message to the PC.
 pub fn send<B: Serialize>(path: &Path, key: Option<&StateKey>, body: B) -> Result<()> {
+    let _order = SEND.lock().unwrap();
     let _g = LOCK.lock().unwrap();
     let (mut st, me) = load(path, key)?;
     let env = Channel::new(&me, &mut st.pc)?.seal(body, now())?;
@@ -202,14 +254,14 @@ mod tests {
         let key = [7u8; 32];
         let sealed = encode(&st, Some(&key)).unwrap();
         assert!(!String::from_utf8_lossy(&sealed).contains("https://r"));
-        assert_eq!(decode(&sealed, Some(&key)).unwrap().pc.sent, 3);
-        assert!(decode(&sealed, Some(&[8u8; 32])).is_err());
-        assert!(decode(&sealed, None).is_err());
+        assert_eq!(decode::<State>(&sealed, Some(&key)).unwrap().pc.sent, 3);
+        assert!(decode::<State>(&sealed, Some(&[8u8; 32])).is_err());
+        assert!(decode::<State>(&sealed, None).is_err());
         // An old plain file still opens, with or without a key.
         let plain = encode(&st, None).unwrap();
-        assert_eq!(decode(&plain, Some(&key)).unwrap().topic, "t");
+        assert_eq!(decode::<State>(&plain, Some(&key)).unwrap().topic, "t");
         // The random nonce sometimes starts with '{'; that must not look like plain JSON.
         let brace = std::iter::repeat_with(|| encode(&st, Some(&key)).unwrap()).find(|b| b[0] == b'{').unwrap();
-        assert_eq!(decode(&brace, Some(&key)).unwrap().pc.received, 4);
+        assert_eq!(decode::<State>(&brace, Some(&key)).unwrap().pc.received, 4);
     }
 }

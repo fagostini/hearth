@@ -1,0 +1,12 @@
+First F-Droid release. Needs Hearth 0.2.0 on the PC.
+
+- Lock a child or give extra time without a request
+- Always-allowed apps and allowlist mode
+- Alerts when rules are being dodged
+- Real "blocked today" sites, category blocklists, AI chat names
+- Teen mode
+- Steam per-game limits
+- Activity list for two parents
+- Several PCs on one phone
+- Last known state when the PC is offline
+- Optional Learning, Home network and Tutor modules

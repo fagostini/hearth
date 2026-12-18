@@ -1,0 +1,23 @@
+[Unit]
+Description=Hearth learning module (homework tasks, reading log)
+After=hearthd.service
+
+[Service]
+ExecStart=/usr/bin/hearth-learning
+Restart=on-failure
+RestartSec=5s
+# hearthd accepts module "learning" only from this user (see hearthd's modules.rs).
+User=hearth-learning
+StateDirectory=hearth-learning
+StateDirectoryMode=0700
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

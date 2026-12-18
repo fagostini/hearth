@@ -1,0 +1,26 @@
+[Unit]
+Description=Hearth home network module (devices, web rules and bedtime on the home network)
+After=hearthd.service
+
+[Service]
+ExecStart=/usr/bin/hearth-network
+Restart=on-failure
+RestartSec=5s
+# hearthd accepts module "network" only from this user (see hearthd's modules.rs).
+User=hearth-network
+StateDirectory=hearth-network
+StateDirectoryMode=0700
+# lan.json for hearth-dns, which answers the home network (see hearthd's dns.rs)
+RuntimeDirectory=hearth-network
+RuntimeDirectoryMode=0755
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+# AF_INET: only to learn this PC's address on the home network (a UDP connect, nothing sent)
+RestrictAddressFamilies=AF_UNIX AF_INET
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

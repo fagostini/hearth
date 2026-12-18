@@ -1,65 +1,24 @@
-//! hearth-core: what the PC (hearthd) and the parent's phone app share.
-//! - Message types (`Body`).
-//! - The crypto, pairing and relay client are generic over the message type, so other
-//!   apps (Trimtab) reuse them with their own messages.
-//! - End-to-end encryption between two paired devices (`Channel`): X25519 static keys,
-//!   HKDF-SHA256, XChaCha20-Poly1305 with random nonces, per-sender sequence numbers
-//!   against replay. The relay (ntfy) only ever sees `Envelope`s.
-//! - Pairing (`PairOffer` / `PairRequest`): the PC shows a QR code with its public key
-//!   and a one-time secret; the phone proves it saw the QR code with an HMAC over both
-//!   public keys. Someone who only watches or writes to the relay can't pair.
-#[cfg(feature = "client")]
-pub mod client;
+//! hearth-core: what the PC (hearthd) and the parent's phone app share: Hearth's message
+//! types (`Body`) and protocol version. The crypto, pairing and relay client live in
+//! relay-core (shared with Trimtab and Fireside) and are re-exported here, so
+//! `hearth_core::Channel` etc. keep working.
+pub use relay_core::*;
 
-use anyhow::{bail, ensure, Context, Result};
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
-use chacha20poly1305::{
-    aead::{Aead, KeyInit, Payload},
-    XChaCha20Poly1305, XNonce,
-};
-use hmac::{Hmac, Mac};
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
-use sha2::Sha256;
-use x25519_dalek::{PublicKey, StaticSecret};
+use serde::{Deserialize, Serialize};
 
-pub type Key = [u8; 32];
+/// Message protocol version, sent in `Body::Hello`. 1 = before Hello existed (a peer that
+/// never sends Hello is version 1 and understands none of the variants added since).
+/// 2 = Hello, Module. 3 = Lock, Grant. 4 = Rules.allowed. 5 = Alert. 6 = WebRule.categories.
+/// 7 = allowlist mode (Rules.apps_only, WebRule.allow_only / allow). 8 = GetAudit, Audit.
+/// 9 = Steam games: "steam:<AppId>" and "games" app IDs, Rules.games.
+pub const PROTO: u16 = 11;
 
-fn random<const N: usize>() -> [u8; N] {
-    let mut b = [0u8; N];
-    getrandom::fill(&mut b).expect("OS random number generator");
-    b
-}
-
-fn b64(b: &[u8]) -> String {
-    B64.encode(b)
-}
-
-fn unb64<const N: usize>(s: &str) -> Result<[u8; N]> {
-    B64.decode(s)?.try_into().map_err(|_| anyhow::anyhow!("expected {N} bytes"))
-}
-
-/// A device's long-term key pair. Store `to_bytes()` privately (root-only file on the
-/// PC, the platform keystore on the phone).
-pub struct Identity(StaticSecret);
-
-impl Identity {
-    pub fn generate() -> Self {
-        Self(StaticSecret::from(random::<32>()))
-    }
-    pub fn from_bytes(b: Key) -> Self {
-        Self(StaticSecret::from(b))
-    }
-    pub fn to_bytes(&self) -> Key {
-        self.0.to_bytes()
-    }
-    pub fn public(&self) -> Key {
-        PublicKey::from(&self.0).to_bytes()
-    }
-}
+/// Ready-made blocklists a WebRule can turn on, by name.
+pub const CATEGORIES: &[&str] = &["adult", "gambling", "social", "malware", "ai"];
 
 // ---------- messages ----------
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 pub struct ChildStatus {
     pub user: String,
     /// Seconds used today and left today (-1 = no limit).
@@ -67,10 +26,24 @@ pub struct ChildStatus {
     pub left_s: i64,
     /// "ok" or "over".
     pub state: String,
-    /// Why "over": "limit" (daily time used up) or "hours" (outside the allowed hours).
-    /// Empty from older PCs.
+    /// Why "over": "limit" (daily time used up), "hours" (outside the allowed hours) or
+    /// "parent" (a parent locked it for today) or "allowed" (time used up, only the
+    /// always-allowed apps stay open). Empty from older PCs.
     #[serde(default)]
     pub reason: String,
+    /// Sites from the child's blocklist looked up today, most often first (at most 10), and
+    /// how many different ones in all. Empty from older PCs.
+    #[serde(default)]
+    pub blocked: Vec<String>,
+    #[serde(default)]
+    pub blocked_n: u32,
+    /// Teen mode: the PC sends totals only (no site names; History has no apps).
+    #[serde(default)]
+    pub teen: bool,
+    /// AI chat services looked up today (their main domain, e.g. "chatgpt.com"): which ones,
+    /// never what was said. Empty from older PCs, and in teen mode.
+    #[serde(default)]
+    pub ai: Vec<String>,
 }
 
 /// A child's rules as the app edits them. "School days" are Monday to Friday.
@@ -85,6 +58,51 @@ pub struct Rules {
     pub apps: Vec<AppRule>,
     /// None = no web filtering for this child.
     pub web: Option<WebRule>,
+    /// Desktop app IDs that stay open once the daily time is used up: everything else closes
+    /// instead of the screen locking. None from older phones, which don't know the field:
+    /// the PC then keeps what it has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allowed: Option<Vec<String>>,
+    /// Only the `allowed` apps run, all day (not just once time is up). None: older phone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub apps_only: Option<bool>,
+    /// PC -> phone only: the child's installed Steam games, so the phone can offer them as
+    /// apps to limit ("steam:<AppId>"; "games" = all of them together). Ignored on SetRules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub games: Option<Vec<Game>>,
+    /// Teen mode: the daily and per-app limits only warn (the teen sets their own daily goal),
+    /// allowed hours and a parent's lock still lock, and the phone sees totals only. None:
+    /// older phone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub teen: Option<bool>,
+    /// "YYYY-MM": from that month teen mode switches itself on, once (the PC then clears
+    /// this, so a parent can switch it off again). "" = none. None: older phone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub teen_from: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+pub struct Game {
+    /// "steam:<AppId>".
+    pub id: String,
+    pub name: String,
+}
+
+impl Rules {
+    /// Fill in what an older phone left out (it doesn't know those fields) from `old`, so
+    /// saving rules there doesn't wipe them.
+    pub fn keep_unknown(&mut self, old: &Rules) {
+        self.allowed = self.allowed.take().or_else(|| old.allowed.clone());
+        self.apps_only = self.apps_only.or(old.apps_only);
+        self.teen = self.teen.or(old.teen);
+        self.teen_from = self.teen_from.take().or_else(|| old.teen_from.clone());
+        if let Some(w) = self.web.as_mut() {
+            let o = old.web.as_ref();
+            w.categories = w.categories.take().or_else(|| o.and_then(|o| o.categories.clone()));
+            w.allow_only = w.allow_only.or(o.and_then(|o| o.allow_only));
+            w.allow = w.allow.take().or_else(|| o.and_then(|o| o.allow.clone()));
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
@@ -99,6 +117,30 @@ pub struct AppRule {
 pub struct WebRule {
     pub safesearch: bool,
     pub block: Vec<String>,
+    /// Ready-made lists on top of `block` (names from CATEGORIES). None from older phones,
+    /// which don't know the field: the PC then keeps what it has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub categories: Option<Vec<String>>,
+    /// Allowlist mode: only sites in `allow` (and everything under them) resolve. None:
+    /// older phone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_only: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow: Option<Vec<String>>,
+}
+
+/// One parent action on the PC. The phone words it from `kind`: "approved" / "grant" /
+/// "pin" (`n` minutes), "declined", "lock", "unlock", "rules", "pinfail"; others: a generic line.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+pub struct AuditEntry {
+    /// Unix seconds.
+    pub at: i64,
+    /// The phone's name, "PC" (`sudo hearthd …`) or "PIN" (the parent PIN at the PC).
+    pub who: String,
+    pub kind: String,
+    pub user: String,
+    #[serde(default)]
+    pub n: u32,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
@@ -142,6 +184,11 @@ pub enum Body {
     GetHistory,
     /// PC -> phone: the last 7 days per child.
     History { children: Vec<ChildHistory> },
+    /// Phone -> PC (protocol 8): send the audit list.
+    GetAudit,
+    /// PC -> phone (protocol 8): parent actions, newest first. `new`: it just happened (sent
+    /// to the other phones, so a second parent hears about it); else the answer to GetAudit.
+    Audit { entries: Vec<AuditEntry>, new: bool },
     /// Phone -> PC: send Rules.
     GetRules,
     /// PC -> phone: every child's current rules (also the answer to SetRules).
@@ -153,196 +200,25 @@ pub enum Body {
     /// Phone -> PC: where to send wake-ups while the app is closed (a UnifiedPush
     /// endpoint URL), or None to stop. The PC posts the same sealed envelopes there.
     SetPush { endpoint: Option<String> },
-}
-
-/// What travels over the relay. Only `from` and `to` are readable (public keys).
-#[derive(Serialize, Deserialize, Debug)]
-pub struct Envelope {
-    pub v: u8,
-    pub from: String,
-    pub to: String,
-    pub nonce: String,
-    pub data: String,
-}
-
-#[derive(Serialize, Deserialize)]
-struct Sealed<B> {
-    seq: u64,
-    /// Sender's clock, seconds since the Unix epoch (informational; ordering uses `seq`).
-    ts: u64,
-    body: B,
-}
-
-// ---------- channel ----------
-
-/// Persistent state of one pairing. Save it after every `seal`/`open` (the counters
-/// must survive restarts, or replay protection resets).
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-pub struct Peer {
-    pub public: String,
-    pub name: String,
-    pub sent: u64,
-    /// Highest sequence number accepted from this peer.
-    pub received: u64,
-    /// Which of the 64 numbers below `received` were already accepted (bit n = received-1-n).
-    /// Messages arrive by two paths (relay and push) and can overtake each other, so an
-    /// older number is fine once; a number seen before, or older than the window, isn't.
-    #[serde(default)]
-    pub seen: u64,
-}
-
-const WINDOW: u64 = 64;
-
-impl Peer {
-    /// Accept `seq` once (sliding anti-replay window, as in IPsec/DTLS).
-    fn accept(&mut self, seq: u64) -> bool {
-        if seq > self.received {
-            let shift = seq - self.received;
-            // The old top becomes bit (shift-1); everything shifts down.
-            self.seen = if shift > WINDOW { 0 } else { (self.seen << shift.min(63)) << (shift - shift.min(63)) | if self.received > 0 { 1 << (shift - 1) } else { 0 } };
-            self.received = seq;
-            return true;
-        }
-        let back = self.received - seq; // 0 = the top itself
-        if back == 0 || back > WINDOW {
-            return false;
-        }
-        let bit = 1u64 << (back - 1);
-        if self.seen & bit != 0 {
-            return false;
-        }
-        self.seen |= bit;
-        true
-    }
-}
-
-pub struct Channel<'a> {
-    me: &'a Identity,
-    peer: &'a mut Peer,
-    cipher: XChaCha20Poly1305,
-}
-
-impl<'a> Channel<'a> {
-    pub fn new(me: &'a Identity, peer: &'a mut Peer) -> Result<Self> {
-        let their: Key = unb64(&peer.public)?;
-        let shared = me.0.diffie_hellman(&PublicKey::from(their));
-        ensure!(shared.was_contributory(), "invalid peer key");
-        // Both sides derive the same key: sort the public keys for the HKDF info.
-        let (a, b) = { let m = me.public(); if m < their { (m, their) } else { (their, m) } };
-        let mut key = [0u8; 32];
-        hkdf::Hkdf::<Sha256>::new(Some(b"hearth v1"), shared.as_bytes())
-            .expand(&[a.as_slice(), b.as_slice()].concat(), &mut key)
-            .map_err(|_| anyhow::anyhow!("hkdf"))?;
-        Ok(Self { me, peer, cipher: XChaCha20Poly1305::new(&key.into()) })
-    }
-
-    /// AAD binds sender and recipient, so a message can't be reflected back.
-    fn aad(from: &str, to: &str) -> Vec<u8> {
-        format!("hearth v1|{from}|{to}").into_bytes()
-    }
-
-    pub fn seal<B: Serialize>(&mut self, body: B, now: u64) -> Result<String> {
-        self.peer.sent += 1;
-        let plain = serde_json::to_vec(&Sealed { seq: self.peer.sent, ts: now, body })?;
-        let (from, to) = (b64(&self.me.public()), self.peer.public.clone());
-        let nonce = random::<24>();
-        let data = self
-            .cipher
-            .encrypt(&XNonce::from(nonce), Payload { msg: &plain, aad: &Self::aad(&from, &to) })
-            .map_err(|_| anyhow::anyhow!("encrypt"))?;
-        Ok(serde_json::to_string(&Envelope { v: 1, from, to, nonce: b64(&nonce), data: b64(&data) })?)
-    }
-
-    /// Decrypt an envelope from this peer. Rejects anything not from the peer, not to
-    /// us, tampered with, or not newer than the last accepted message.
-    pub fn open<B: DeserializeOwned>(&mut self, envelope: &str) -> Result<B> {
-        let e: Envelope = serde_json::from_str(envelope).context("not an envelope")?;
-        ensure!(e.v == 1, "unknown version {}", e.v);
-        ensure!(e.from == self.peer.public && e.to == b64(&self.me.public()), "not for this pairing");
-        let nonce: [u8; 24] = unb64(&e.nonce)?;
-        let plain = self
-            .cipher
-            .decrypt(&XNonce::from(nonce), Payload { msg: &B64.decode(&e.data)?, aad: &Self::aad(&e.from, &e.to) })
-            .map_err(|_| anyhow::anyhow!("authentication failed"))?;
-        let s: Sealed<B> = serde_json::from_slice(&plain)?;
-        if s.seq == 0 || !self.peer.accept(s.seq) {
-            bail!("replayed or too old message (seq {}, newest {})", s.seq, self.peer.received);
-        }
-        Ok(s.body)
-    }
-}
-
-// ---------- pairing ----------
-
-/// Shown by the PC as a QR code (`to_qr`). Valid until the PC discards it (it should
-/// expire it after a few minutes and after the first successful pairing).
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-pub struct PairOffer {
-    pub v: u8,
-    /// Relay base URL, e.g. "https://ntfy.sh".
-    pub relay: String,
-    /// Random, unguessable topic shared by this PC and its paired phones.
-    pub topic: String,
-    pub pc: String,
-    pub secret: String,
-}
-
-/// Sent by the phone over the relay, in the clear (it contains only public keys).
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-pub struct PairRequest {
-    pub kind: String, // "pair"
-    pub phone: String,
-    pub name: String,
-    pub mac: String,
-}
-
-fn pair_mac(secret: &Key, phone: &str, pc: &str, name: &str) -> Hmac<Sha256> {
-    let mut m = <Hmac<Sha256> as KeyInit>::new_from_slice(secret).expect("any key length");
-    m.update(format!("hearth pair v1|{phone}|{pc}|{name}").as_bytes());
-    m
-}
-
-impl PairOffer {
-    pub fn new(pc: &Identity, relay: &str, topic: Option<String>) -> Self {
-        Self {
-            v: 1,
-            relay: relay.trim_end_matches('/').into(),
-            topic: topic.unwrap_or_else(|| format!("hearth-{}", b64(&random::<18>()))),
-            pc: b64(&pc.public()),
-            secret: b64(&random::<32>()),
-        }
-    }
-
-    pub fn to_qr(&self) -> String {
-        serde_json::to_string(self).expect("serializable")
-    }
-
-    pub fn from_qr(s: &str) -> Result<Self> {
-        let o: Self = serde_json::from_str(s).context("not a Hearth pairing code")?;
-        ensure!(o.v == 1, "unsupported pairing code version");
-        unb64::<32>(&o.pc)?;
-        unb64::<32>(&o.secret)?;
-        Ok(o)
-    }
-
-    /// PC side: check a phone's request. On success returns the new peer to store.
-    pub fn verify(&self, req: &PairRequest) -> Result<Peer> {
-        ensure!(req.kind == "pair", "not a pairing request");
-        unb64::<32>(&req.phone)?;
-        let mac = pair_mac(&unb64(&self.secret)?, &req.phone, &self.pc, &req.name);
-        mac.verify_slice(&B64.decode(&req.mac)?).map_err(|_| anyhow::anyhow!("wrong pairing code"))?;
-        Ok(Peer { public: req.phone.clone(), name: req.name.clone(), sent: 0, received: 0, seen: 0 })
-    }
-}
-
-impl PairRequest {
-    /// Phone side: answer a scanned offer. The phone stores the returned peer (the PC).
-    pub fn new(phone: &Identity, offer: &PairOffer, name: &str) -> Result<(Self, Peer)> {
-        let pk = b64(&phone.public());
-        let mac = pair_mac(&unb64(&offer.secret)?, &pk, &offer.pc, name).finalize().into_bytes();
-        let req = Self { kind: "pair".into(), phone: pk, name: name.into(), mac: b64(&mac) };
-        Ok((req, Peer { public: offer.pc.clone(), name: "PC".into(), sent: 0, received: 0, seen: 0 }))
-    }
+    /// Both ways. The phone sends it when it (re)connects; the PC answers with its own.
+    /// `caps` names the modules this side has, e.g. "learning.v1". Send a peer only what
+    /// its Hello says it understands: older peers drop unknown variants without a word.
+    Hello { proto: u16, caps: Vec<String> },
+    /// Both ways: a module's own message. hearth-core never looks inside `payload`; the
+    /// module's crate defines it. Only sent to a peer whose `caps` list `id`.
+    Module { id: String, v: u16, payload: serde_json::Value },
+    /// PC -> phone (protocol 5): a child seems to be getting around the rules. The phone
+    /// words it from `kind` ("reopen", "elsewhere", "linger", "clock", "pin" with the minutes
+    /// in `app`, "pinfail"; others: a generic line) and `app` (a desktop app ID, or empty).
+    /// Tamper alerts go out once per kind and app a day; "pin" every time.
+    Alert { user: String, kind: String, app: String },
+    /// Phone -> PC (protocol 3): lock a child for the rest of today (`on`), or lift that lock.
+    Lock { user: String, on: bool },
+    /// Phone -> PC (protocol 3): extra time for a child today, without a request.
+    Grant { user: String, minutes: u32 },
+    /// A variant this build doesn't know (sent by a newer peer). Ignore it.
+    #[serde(other)]
+    Unknown,
 }
 
 #[cfg(test)]
@@ -359,59 +235,6 @@ mod tests {
     }
 
     #[test]
-    fn roundtrip_both_ways() {
-        let (pc, phone, mut pc_peer, mut phone_peer) = paired();
-        let req = Body::ExtensionRequest { id: "r1".into(), user: "alice".into(), minutes: 15, reason: "homework".into() };
-        let wire = Channel::new(&pc, &mut pc_peer).unwrap().seal(req.clone(), 1).unwrap();
-        assert!(!wire.contains("homework")); // relay can't read it
-        assert_eq!(Channel::new(&phone, &mut phone_peer).unwrap().open::<Body>(&wire).unwrap(), req);
-
-        let reply = Body::ExtensionReply { id: "r1".into(), approve: true, minutes: 10 };
-        let wire = Channel::new(&phone, &mut phone_peer).unwrap().seal(reply.clone(), 2).unwrap();
-        assert_eq!(Channel::new(&pc, &mut pc_peer).unwrap().open::<Body>(&wire).unwrap(), reply);
-    }
-
-    #[test]
-    fn rejects_replay_tamper_reflection_strangers() {
-        let (pc, phone, mut pc_peer, mut phone_peer) = paired();
-        let wire = Channel::new(&pc, &mut pc_peer).unwrap().seal(Body::GetStatus, 1).unwrap();
-        let mut rx = Channel::new(&phone, &mut phone_peer).unwrap();
-        rx.open::<Body>(&wire).unwrap();
-        assert!(rx.open::<Body>(&wire).is_err(), "replay accepted");
-
-        let wire2 = Channel::new(&pc, &mut pc_peer).unwrap().seal(Body::GetStatus, 2).unwrap();
-        let mut e: Envelope = serde_json::from_str(&wire2).unwrap();
-        let mut d = B64.decode(&e.data).unwrap();
-        d[0] ^= 1;
-        e.data = b64(&d);
-        assert!(Channel::new(&phone, &mut phone_peer).unwrap().open::<Body>(&serde_json::to_string(&e).unwrap()).is_err());
-
-        // The PC's own message bounced back to it.
-        let wire3 = Channel::new(&pc, &mut pc_peer).unwrap().seal(Body::GetStatus, 3).unwrap();
-        assert!(Channel::new(&pc, &mut pc_peer).unwrap().open::<Body>(&wire3).is_err());
-
-        // A stranger who knows the PC's public key (it's on the relay) can't write.
-        let mut fake_peer = Peer { public: pc_peer.public.clone(), ..phone_peer.clone() };
-        let stranger = Identity::generate();
-        let forged = Channel::new(&stranger, &mut fake_peer).unwrap().seal(Body::GetStatus, 9).unwrap();
-        assert!(Channel::new(&pc, &mut pc_peer).unwrap().open::<Body>(&forged).is_err());
-    }
-
-    #[test]
-    fn pairing_needs_the_qr_secret() {
-        let (pc, phone) = (Identity::generate(), Identity::generate());
-        let offer = PairOffer::new(&pc, "https://ntfy.sh", None);
-        let mut guess = offer.clone();
-        guess.secret = b64(&random::<32>()); // saw the topic and the PC key, not the QR code
-        let (req, _) = PairRequest::new(&phone, &guess, "evil").unwrap();
-        assert!(offer.verify(&req).is_err());
-        let (mut req, _) = PairRequest::new(&phone, &offer, "Dad").unwrap();
-        req.name = "Mum".into(); // name is covered by the MAC
-        assert!(offer.verify(&req).is_err());
-        assert!(PairOffer::from_qr("https://example.com").is_err());
-    }
-
-    #[test]
     fn new_messages_roundtrip() {
         let (pc, phone, mut pc_peer, mut phone_peer) = paired();
         let rules = Rules {
@@ -421,46 +244,71 @@ mod tests {
             school_window: Some("07:00-20:30".into()),
             weekend_window: None,
             apps: vec![AppRule { app: "org.kde.konsole".into(), minutes: 0 }],
-            web: Some(WebRule { safesearch: true, block: vec!["tiktok.com".into()] }),
+            web: Some(WebRule {
+                safesearch: true,
+                block: vec!["tiktok.com".into()],
+                categories: Some(vec!["adult".into()]),
+                allow_only: Some(true),
+                allow: Some(vec!["pbskids.org".into()]),
+            }),
+            allowed: Some(vec!["org.kde.gcompris".into()]),
+            apps_only: Some(false),
+            games: Some(vec![Game { id: "steam:570".into(), name: "Dota 2".into() }]),
+            teen: Some(true),
+            teen_from: Some("2027-09".into()),
         };
         let wire = Channel::new(&phone, &mut phone_peer).unwrap().seal(Body::SetRules { rules: rules.clone() }, 1).unwrap();
         assert_eq!(Channel::new(&pc, &mut pc_peer).unwrap().open::<Body>(&wire).unwrap(), Body::SetRules { rules });
     }
 
     #[test]
-    fn replay_window() {
-        let mut p = Peer { public: String::new(), name: String::new(), sent: 0, received: 0, seen: 0 };
-        assert!(p.accept(1));
-        assert!(p.accept(4)); // 2, 3 still pending
-        assert!(p.accept(2)); // late, once
-        assert!(!p.accept(2));
-        assert!(!p.accept(4));
-        assert!(p.accept(3));
-        assert!(!p.accept(1));
-        assert!(p.accept(200)); // big jump clears the window
-        assert!(!p.accept(200 - 65)); // older than the window
-        assert!(p.accept(199));
-        assert!(!p.accept(0) || true); // seq 0 is refused by open(), not here
+    fn rules_from_an_older_phone_leave_allowed_unset() {
+        let old: Rules = serde_json::from_str(r#"{"user":"mia","school_minutes":60,"weekend_minutes":90,"school_window":null,"weekend_window":null,"apps":[],"web":null}"#).unwrap();
+        assert_eq!(old.allowed, None, "the PC keeps its list");
+        let new = Rules {
+            allowed: Some(vec!["org.kde.gcompris".into()]),
+            apps_only: Some(true),
+            teen: Some(true),
+            web: Some(WebRule { allow_only: Some(true), allow: Some(vec!["pbskids.org".into()]), ..Default::default() }),
+            ..old.clone()
+        };
+        let back: Rules = serde_json::from_str(&serde_json::to_string(&new).unwrap()).unwrap();
+        assert_eq!(back.allowed.as_deref(), Some(&["org.kde.gcompris".to_string()][..]));
+        // An older phone saves rules: it sends none of the newer fields, the PC keeps them.
+        let mut from_old = Rules { web: Some(WebRule { safesearch: true, ..Default::default() }), ..old };
+        from_old.keep_unknown(&new);
+        assert_eq!(from_old.allowed, new.allowed);
+        assert_eq!(from_old.apps_only, Some(true));
+        assert_eq!(from_old.teen, Some(true), "an older phone doesn't switch teen mode off");
+        let w = from_old.web.unwrap();
+        assert_eq!((w.allow_only, w.allow.as_deref()), (Some(true), Some(&["pbskids.org".to_string()][..])));
+        assert!(w.safesearch, "what the older phone did send stays");
     }
 
     #[test]
-    fn identity_persists() {
-        let a = Identity::generate();
-        assert_eq!(Identity::from_bytes(a.to_bytes()).public(), a.public());
-    }
-}
+    fn newer_variants_open_as_unknown() {
+        let (pc, phone, mut pc_peer, mut phone_peer) = paired();
+        // A newer PC's message type, sealed by hand: it must open (and use up its sequence
+        // number) as Unknown, not fail and look like tampering.
+        #[derive(Serialize)]
+        #[serde(tag = "type", rename_all = "snake_case")]
+        enum Future {
+            LockNow { user: String },
+        }
+        let wire = Channel::new(&pc, &mut pc_peer).unwrap().seal(Future::LockNow { user: "alice".into() }, 1).unwrap();
+        assert_eq!(Channel::new(&phone, &mut phone_peer).unwrap().open::<Body>(&wire).unwrap(), Body::Unknown);
 
-/// Replace a secret state file atomically and durably: owner-only temp file, fsync, rename.
-/// Without the fsync a power cut can leave an empty file after the rename (a lost identity).
-pub fn replace_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
-    let tmp = path.with_extension("tmp");
-    let mut o = std::fs::OpenOptions::new();
-    o.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
-    let mut f = o.open(&tmp)?;
-    f.write_all(bytes)?;
-    f.sync_all()?;
-    std::fs::rename(&tmp, path)
+        for b in [
+            Body::Hello { proto: PROTO, caps: vec!["learning.v1".into()] },
+            Body::Lock { user: "mia".into(), on: true },
+            Body::Grant { user: "mia".into(), minutes: 15 },
+            Body::Alert { user: "mia".into(), kind: "reopen".into(), app: "minecraft".into() },
+            Body::GetAudit,
+            Body::Audit { entries: vec![AuditEntry { at: 1, who: "Anna's phone".into(), kind: "grant".into(), user: "mia".into(), n: 15 }], new: true },
+            Body::Module { id: "learning".into(), v: 1, payload: serde_json::json!({"task": "spelling", "done": true}) },
+        ] {
+            let wire = Channel::new(&phone, &mut phone_peer).unwrap().seal(b.clone(), 2).unwrap();
+            assert_eq!(Channel::new(&pc, &mut pc_peer).unwrap().open::<Body>(&wire).unwrap(), b);
+        }
+    }
 }

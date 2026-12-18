@@ -13,6 +13,12 @@ class Child {
     required this.locked,
     required this.note,
     required this.pill,
+    this.user = '',
+    this.parentLock = false,
+    this.blocked = const [],
+    this.blockedN = 0,
+    this.teen = false,
+    this.ai = const [],
   });
 
   final String name;
@@ -20,12 +26,26 @@ class Child {
   final Color tint; // pale version: ring track, pills
   final Color ink; // dark version: text on tint (passes 4.5:1)
   final int usedMin;
+  final bool teen; // teen mode: limits only warn, totals only
+  final List<String> ai; // AI chat services used today (names only)
   final int limitMin;
   final bool locked;
   final String note; // e.g. "Minecraft open · 38 min today"
   final String pill; // e.g. "Until 20:30"
+  final String user; // Linux username on the PC; '' in demo data
+  final bool parentLock; // a parent locked it for today
+  final List<String> blocked; // blocklist sites looked up today, most often first (max 10)
+  final int blockedN; // how many different ones in all
 
   int get leftMin => (limitMin - usedMin).clamp(0, limitMin);
+}
+
+/// The PC thinks a child is getting around the rules (once per kind and app a day).
+class Alert {
+  Alert(this.user, this.kind, this.app, this.at);
+  final String user, kind, app;
+  final DateTime at;
+  String get id => '$user:$kind:$app:${at.year}-${at.month}-${at.day}';
 }
 
 class TimeRequest {

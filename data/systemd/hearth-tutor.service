@@ -1,0 +1,26 @@
+[Unit]
+Description=Hearth tutor module (a local model that explains, within the parent's topics)
+After=hearthd.service ollama.service
+
+[Service]
+ExecStart=/usr/bin/hearth-tutor
+Restart=on-failure
+RestartSec=5s
+# hearthd accepts module "tutor" only from this user (see hearthd's modules.rs).
+User=hearth-tutor
+StateDirectory=hearth-tutor
+StateDirectoryMode=0700
+# The local model server (Ollama) only: no other network.
+Environment=OLLAMA_HOST=http://127.0.0.1:11434
+IPAddressAllow=localhost
+IPAddressDeny=any
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

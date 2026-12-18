@@ -9,4 +9,7 @@ if [ "$1" -eq 0 ]; then
         /etc/opt/edge/policies/managed/hearth.json
     [ ! -f /etc/firefox/policies/policies.json.hearth-backup ] || \
         mv /etc/firefox/policies/policies.json.hearth-backup /etc/firefox/policies/policies.json || :
+    # nsswitch.conf as it was before setup took `resolve` out of its hosts line.
+    [ ! -f /etc/nsswitch.conf.hearth-backup ] || \
+        mv /etc/nsswitch.conf.hearth-backup /etc/nsswitch.conf || :
 fi

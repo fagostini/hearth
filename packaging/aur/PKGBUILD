@@ -1,42 +1,79 @@
 # Maintainer: Federico Agostini <fedagoplay@proton.me>
-pkgname=hearth
-pkgver=0.1.3
+pkgbase=hearth
+pkgname=(hearth hearth-learning hearth-network hearth-tutor)
+pkgver=0.2.0
 pkgrel=1
 pkgdesc="Parental controls for Linux family PCs, with a parent app for your phone"
 arch=('x86_64' 'aarch64')
 url="https://github.com/fagostini/hearth"
 license=('GPL-3.0-only')
-depends=('gcc-libs' 'glibc' 'nftables' 'sudo' 'systemd')
+depends=('libgcc' 'glibc' 'systemd')
 makedepends=('cargo' 'git')
-install=hearth.install
 options=('!lto')  # ring's C code fails to link with makepkg's LTO
 source=("git+https://github.com/fagostini/hearth.git#tag=v$pkgver")
 sha256sums=('SKIP')
 
 prepare() {
-  cd "$pkgname"
+  cd "$pkgbase"
   export RUSTUP_TOOLCHAIN=stable
   cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
 }
 
 build() {
-  cd "$pkgname"
+  cd "$pkgbase"
   export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
-  cargo build --frozen --release -p hearthd -p hearth-agent
+  cargo build --frozen --release -p hearthd -p hearth-agent -p hearth-learning -p hearth-network -p hearth-tutor
 }
 
 check() {
-  cd "$pkgname"
+  cd "$pkgbase"
   export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
-  cargo test --frozen -p hearthd -p hearth-core
+  cargo test --frozen -p hearthd -p hearth-core -p relay-core -p hearth-learning -p hearth-network -p hearth-tutor
 }
 
-package() {
-  cd "$pkgname"
+package_hearth() {
+  depends+=('nftables' 'sudo')
+  optdepends=("zenity: the child's My screen time window (GNOME and others)"
+              "kdialog: the child's My screen time window (KDE)")
+  install=hearth.install
+  cd "$pkgbase"
   install -Dm755 target/release/hearthd target/release/hearth-agent -t "$pkgdir/usr/bin/"
   install -Dm644 data/systemd/hearthd.service data/systemd/hearth-dns.service -t "$pkgdir/usr/lib/systemd/system/"
   install -Dm644 data/dbus/org.hearth.Daemon1.conf -t "$pkgdir/usr/share/dbus-1/system.d/"
   install -Dm644 data/autostart/org.hearth.Agent.desktop -t "$pkgdir/etc/xdg/autostart/"
-  install -Dm644 data/hearthd.toml.example README.md -t "$pkgdir/usr/share/doc/$pkgname/"
-  install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/$pkgname/"
+  install -Dm644 data/applications/org.hearth.Status.desktop -t "$pkgdir/usr/share/applications/"
+  install -Dm644 data/hearthd.toml.example README.md -t "$pkgdir/usr/share/doc/hearth/"
+  install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/hearth/"
+}
+
+# One optional module: its program, unit, D-Bus policy, system user and modules.d entry.
+_module() {
+  local m=$1
+  depends+=('hearth')
+  install=hearth-$m.install
+  cd "$pkgbase"
+  install -Dm755 target/release/hearth-$m -t "$pkgdir/usr/bin/"
+  install -Dm644 data/systemd/hearth-$m.service -t "$pkgdir/usr/lib/systemd/system/"
+  install -Dm644 data/modules.d/$m -t "$pkgdir/usr/share/hearth/modules.d/"
+  install -Dm644 data/dbus/org.hearth.Module.$m.conf -t "$pkgdir/usr/share/dbus-1/system.d/"
+  install -Dm644 data/sysusers.d/hearth-$m.conf -t "$pkgdir/usr/lib/sysusers.d/"
+  install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/hearth-$m/"
+}
+
+package_hearth-learning() {
+  pkgdesc="Hearth module: homework tasks, word drill, reading log and learning minutes"
+  _module learning
+  install -Dm644 data/applications/org.hearth.Homework.desktop -t "$pkgdir/usr/share/applications/"
+}
+
+package_hearth-network() {
+  pkgdesc="Hearth module: web rules and bedtimes for other home devices, through the PC"
+  _module network
+}
+
+package_hearth-tutor() {
+  pkgdesc="Hearth module: a local-model tutor limited to the parent's topics"
+  optdepends=('ollama: runs the model the tutor uses')
+  _module tutor
+  install -Dm644 data/applications/org.hearth.Tutor.desktop -t "$pkgdir/usr/share/applications/"
 }
