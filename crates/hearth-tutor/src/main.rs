@@ -123,6 +123,18 @@ fn system_prompt(topics: &[String], level: &str) -> String {
     )
 }
 
+/// The answer without its off-topic marker, if it has one. Models don't copy it exactly:
+/// qwen2.5 writes "OFF" without brackets, others add bold or a colon.
+fn off_topic(a: &str) -> Option<&str> {
+    let t = a.trim_start().trim_start_matches(['[', '*', '`']);
+    let rest = t.get(..3).filter(|m| m.eq_ignore_ascii_case("off")).map(|_| &t[3..])?;
+    // "OFF" must stand alone: "Offering a hint…" is not the marker
+    if rest.starts_with(|c: char| c.is_alphanumeric()) {
+        return None;
+    }
+    Some(rest.trim_start_matches([']', '*', '`', ':', '.', '!', '-']).trim())
+}
+
 fn worry(q: &str) -> bool {
     let q = q.to_lowercase();
     WORRY.iter().any(|w| q.contains(w))
@@ -226,8 +238,8 @@ impl Tutor {
             }
         };
         let mut flag = "";
-        if let Some(rest) = a.strip_prefix(OFF) {
-            a = rest.trim().to_string();
+        if let Some(rest) = off_topic(&a) {
+            a = rest.to_string();
             flag = "off";
         }
         if worry(&q) {
@@ -321,6 +333,11 @@ mod tests {
         assert!(!worry("how do volcanoes erupt"));
         let p = system_prompt(&["Fractions".into()], "Year 4");
         assert!(p.contains("(Year 4)") && p.contains("Fractions") && p.contains(OFF));
+    for a in ["[OFF] Ask a parent.", "OFF\nAsk a parent.", "**[OFF]** Ask a parent.", "off: Ask a parent."] {
+        assert_eq!(off_topic(a), Some("Ask a parent."), "{a}");
+    }
+    assert_eq!(off_topic("Offering a hint: 3/4 is 6/8."), None);
+    assert_eq!(off_topic("Volcanoes erupt because…"), None);
         assert!(matches!(serde_json::from_str::<FromPhone>(r#"{"topics":{"user":"mia","topics":["a"],"level":""}}"#).unwrap(), FromPhone::Topics { .. }));
     }
 }
