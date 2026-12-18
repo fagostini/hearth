@@ -209,7 +209,7 @@ class Push {
   static Future<void> learning(String title, String text) async {
     if (!_ready) return;
     await _notes.show(
-      id: title.hashCode,
+      id: Object.hash(title, text), // a later one doesn't replace a different one (a worry flag)
       title: title,
       body: text,
       notificationDetails: NotificationDetails(
