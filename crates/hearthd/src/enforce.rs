@@ -152,6 +152,7 @@ impl Daemon {
                 (c.used, c.app_used, c.bonus) = (Duration::from_secs(used), apps, Duration::from_secs(bonus));
                 c.parent_lock = store.parent_lock(&new_day, c.uid).unwrap_or(false);
                 c.alerted.clear();
+                c.goal_told = false;
                 c.pending = None;
             }
             self.day = new_day;
@@ -171,6 +172,7 @@ impl Daemon {
         st.idle_aware.extend(sessions.iter().filter(|s| manages_idle(s)).map(|s| s.id.clone()));
 
         let mut reached = Vec::new();
+        let mut teens = HashSet::new();
         for c in &mut self.children {
             let mine: Vec<_> = sessions.iter().filter(|s| s.uid == c.uid).collect();
             let counting = mine.iter().any(|s| {
@@ -188,7 +190,17 @@ impl Daemon {
 
             let today = &c.days[wall.weekday().num_days_from_monday() as usize];
             let limit = Duration::from_secs(today.minutes * 60) + c.bonus;
-            let over_limit = c.used >= limit;
+            // Teen mode: the daily time and app limits only warn; hours and a parent's lock stay.
+            let teen = c.rules.teen == Some(true);
+            if teen {
+                teens.insert(c.user.clone());
+                let goal = Duration::from_secs(c.goal.unwrap_or(today.minutes) * 60) + c.bonus;
+                if !c.goal_told && c.used >= goal {
+                    c.goal_told = true;
+                    c.answer = (c.answer.0 + 1, format!("You reached your goal for today ({} min). Your call: time for a break?", goal.as_secs() / 60));
+                }
+            }
+            let over_limit = !teen && c.used >= limit;
             let outside_hours = outside(today.window, wall.time());
             let over = over_limit || outside_hours || c.parent_lock;
             c.over_hours = over && !over_limit && !c.parent_lock;
@@ -199,7 +211,7 @@ impl Daemon {
             let allowed = c.rules.allowed.as_deref().unwrap_or_default();
             let desktops: Vec<&str> = mine.iter().map(|s| s.desktop.as_str()).collect();
             // Allowlist mode: the same, all day.
-            let apps_only = c.rules.apps_only == Some(true);
+            let apps_only = c.rules.apps_only == Some(true) && !teen;
             let only_allowed = allowed_only(over_limit || apps_only, outside_hours, c.parent_lock, !allowed.is_empty(), &desktops);
             if only_allowed && !c.only_allowed {
                 info!(user = c.user, apps_only, "closing all but the allowed apps");
@@ -210,7 +222,7 @@ impl Daemon {
 
             // Per-app "time open": only limited apps are tracked. An app with two
             // units (e.g. Flatpak + launcher scope) counts once.
-            if !c.app_limits.is_empty() || only_allowed {
+            if (!c.app_limits.is_empty() && !teen) || only_allowed {
                 let (running, new) = apps::running(c.uid, &self.learned);
                 for (app, exe) in new {
                     if let Err(e) = self.store.learn(&app, &exe) {
@@ -285,10 +297,15 @@ impl Daemon {
             if only_allowed && over {
                 c.over_since = Some(now); // no lock now; a later one (bedtime) gets its full grace
             }
-            let left = remaining(limit, c.used, today.window, wall.time());
+            // Teen mode: only the allowed hours end the day (-1 = no end at all).
+            let left = match (teen, today.window) {
+                (true, None) => -1,
+                (true, w) => remaining(Duration::MAX, c.used, w, wall.time()).as_secs() as i64,
+                (false, w) => remaining(limit, c.used, w, wall.time()).as_secs() as i64,
+            };
             let state = if over { "over" } else { "ok" };
             let answer = if c.answer.0 == 0 { String::new() } else { format!("{}|{}", c.answer.0, c.answer.1) };
-            self.status.lock().unwrap().insert(c.uid, (left.as_secs() as i64, state.into(), answer));
+            self.status.lock().unwrap().insert(c.uid, (left, state.into(), answer));
             // Over and logged out, but lingering keeps the child's apps running (they'd
             // run uncounted, outside any session). Turn linger off and close them.
             if over && mine.is_empty() {
@@ -336,6 +353,8 @@ impl Daemon {
             }
         }
 
+        // Teen mode: the phone sees totals only, no tamper alerts.
+        alerts.retain(|a| !matches!(a, hearth_core::Body::Alert { user, .. } if teens.contains(user)));
         if let Some(r) = self.relay.as_mut() {
             for a in alerts {
                 r.broadcast_where(a, |h| h.proto >= 5); // older phones can't open it

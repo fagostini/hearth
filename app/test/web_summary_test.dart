@@ -14,6 +14,7 @@ rust.Rules _r(String user, rust.WebRule? web) => rust.Rules(
   allowed: const [],
   appsOnly: false,
   games: const [],
+  teen: false,
 );
 
 void main() {

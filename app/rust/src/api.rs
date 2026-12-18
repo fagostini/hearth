@@ -24,6 +24,8 @@ pub struct Kid {
     /// Blocklist sites looked up today, most often first (at most 10), and how many in all.
     pub blocked: Vec<String>,
     pub blocked_n: u32,
+    /// Teen mode (protocol 10): limits only warn; the PC sends totals only.
+    pub teen: bool,
 }
 
 /// A Steam game: id "steam:" plus its AppId.
@@ -55,6 +57,8 @@ pub struct Rules {
     pub apps_only: bool,
     /// The child's installed Steam games (protocol 9), to offer as apps to limit.
     pub games: Vec<Game>,
+    /// Teen mode (protocol 10).
+    pub teen: bool,
 }
 
 pub struct AppRule {
@@ -110,6 +114,7 @@ impl From<hearth_core::Rules> for Rules {
             allowed: r.allowed.unwrap_or_default(),
             apps_only: r.apps_only.unwrap_or(false),
             games: r.games.unwrap_or_default().into_iter().map(|g| Game { id: g.id, name: g.name }).collect(),
+            teen: r.teen.unwrap_or(false),
         }
     }
 }
@@ -133,6 +138,7 @@ impl From<Rules> for hearth_core::Rules {
             allowed: Some(r.allowed),
             apps_only: Some(r.apps_only),
             games: None, // the PC's list, not sent back
+            teen: Some(r.teen),
         }
     }
 }
@@ -294,7 +300,7 @@ fn to_msg(body: Body) -> Option<Msg> {
                 Body::Status { children } => Msg::Status {
                     children: children
                         .into_iter()
-                        .map(|c| Kid { over: c.state == "over", hours: c.reason == "hours", parent: c.reason == "parent", allowed: c.reason == "allowed", blocked: c.blocked, blocked_n: c.blocked_n, user: c.user, used_s: c.used_s, left_s: c.left_s })
+                        .map(|c| Kid { over: c.state == "over", hours: c.reason == "hours", parent: c.reason == "parent", allowed: c.reason == "allowed", blocked: c.blocked, blocked_n: c.blocked_n, teen: c.teen, user: c.user, used_s: c.used_s, left_s: c.left_s })
                         .collect(),
                 },
                 Body::ExtensionRequest { id, user, minutes, reason } => Msg::Request { id, user, minutes, reason },

@@ -417,6 +417,7 @@ class Hub extends ChangeNotifier {
       parentLock: parent,
       blocked: k?.blocked ?? const [],
       blockedN: k?.blockedN ?? 0,
+      teen: k?.teen ?? false,
       name: _display(k?.user ?? name ?? '?'),
       color: p.$1,
       tint: p.$2,
@@ -424,7 +425,9 @@ class Hub extends ChangeNotifier {
       usedMin: used,
       limitMin: limit,
       locked: over,
-      note: unlimited ? '${hm(used)} used · no limit' : '${hm(used)} of ${hm(limit)} used',
+      note: k?.teen == true
+          ? '${hm(used)} used today'
+          : (unlimited ? '${hm(used)} used · no limit' : '${hm(used)} of ${hm(limit)} used'),
       // Older PCs don't say why: plain "Locked" then.
       pill: over
           ? (parent
@@ -434,7 +437,7 @@ class Hub extends ChangeNotifier {
                 : k?.hours == true
                 ? 'Outside allowed hours'
                 : (k == null ? 'Locked' : 'Limit reached'))
-          : (unlimited ? 'No limit' : '${hm(limit - used)} left'),
+          : (k?.teen == true ? 'Teen mode' : (unlimited ? 'No limit' : '${hm(limit - used)} left')),
     );
   }
 

@@ -19,6 +19,8 @@ pub enum Event {
     Ask { uid: u32, minutes: u32, reason: String, reply: oneshot::Sender<String> },
     /// The caller's own day and rules, in words (the child's status window).
     MyDay { uid: u32, reply: oneshot::Sender<String> },
+    /// A teen sets their own daily goal (minutes; 0 = back to the rules' daily minutes).
+    SetGoal { uid: u32, minutes: u32, reply: oneshot::Sender<String> },
     /// Root only (`hearthd grant` / `unlock` / `pin`): work without the phone.
     Grant { user: String, minutes: u32, reply: oneshot::Sender<Result<String, String>> },
     SetLock { user: String, on: bool, reply: oneshot::Sender<Result<String, String>> },
@@ -154,6 +156,15 @@ impl Api {
         let uid = caller_uid(&hdr, conn).await?;
         let (reply, rx) = oneshot::channel();
         self.tx.send(Event::MyDay { uid, reply }).map_err(|_| fdo::Error::Failed("daemon busy".into()))?;
+        rx.await.map_err(|_| fdo::Error::Failed("no answer".into()))
+    }
+
+    /// Teen mode: the caller's own daily goal in minutes (0 = the rules' daily minutes).
+    /// Returns a sentence to show.
+    async fn set_my_goal(&self, minutes: u32, #[zbus(header)] hdr: Header<'_>, #[zbus(connection)] conn: &Connection) -> fdo::Result<String> {
+        let uid = caller_uid(&hdr, conn).await?;
+        let (reply, rx) = oneshot::channel();
+        self.tx.send(Event::SetGoal { uid, minutes, reply }).map_err(|_| fdo::Error::Failed("daemon busy".into()))?;
         rx.await.map_err(|_| fdo::Error::Failed("no answer".into()))
     }
 

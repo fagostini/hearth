@@ -104,6 +104,27 @@ impl Daemon {
                 };
                 let _ = reply.send(msg);
             }
+            api::Event::SetGoal { uid, minutes, reply } => {
+                let msg = match children.iter_mut().find(|c| c.uid == uid) {
+                    Some(c) if c.rules.teen == Some(true) => {
+                        let goal = (minutes > 0).then(|| u64::from(minutes.min(24 * 60)));
+                        match self.store.set_setting(&format!("goal:{}", c.user), goal.map(|g| g.to_string()).as_deref()) {
+                            Ok(()) => {
+                                c.goal = goal;
+                                c.goal_told = false; // told again if already past the new goal
+                                match goal {
+                                    Some(g) => format!("Your goal: {g} minutes a day."),
+                                    None => "Your goal is back to your parent's daily time.".into(),
+                                }
+                            }
+                            Err(e) => format!("Couldn't save your goal: {e:#}"),
+                        }
+                    }
+                    Some(_) => "Only in teen mode.".into(),
+                    None => "Hearth doesn't limit this account.".into(),
+                };
+                let _ = reply.send(msg);
+            }
             api::Event::ModuleSend { .. }
             | api::Event::Credit { .. }
             | api::Event::Report { .. }

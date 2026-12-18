@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 /// 2 = Hello, Module. 3 = Lock, Grant. 4 = Rules.allowed. 5 = Alert. 6 = WebRule.categories.
 /// 7 = allowlist mode (Rules.apps_only, WebRule.allow_only / allow). 8 = GetAudit, Audit.
 /// 9 = Steam games: "steam:<AppId>" and "games" app IDs, Rules.games.
-pub const PROTO: u16 = 9;
+pub const PROTO: u16 = 10;
 
 /// Ready-made blocklists a WebRule can turn on, by name.
 pub const CATEGORIES: &[&str] = &["adult", "gambling", "social", "malware"];
@@ -37,6 +37,9 @@ pub struct ChildStatus {
     pub blocked: Vec<String>,
     #[serde(default)]
     pub blocked_n: u32,
+    /// Teen mode: the PC sends totals only (no site names; History has no apps).
+    #[serde(default)]
+    pub teen: bool,
 }
 
 /// A child's rules as the app edits them. "School days" are Monday to Friday.
@@ -63,6 +66,11 @@ pub struct Rules {
     /// apps to limit ("steam:<AppId>"; "games" = all of them together). Ignored on SetRules.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub games: Option<Vec<Game>>,
+    /// Teen mode: the daily and per-app limits only warn (the teen sets their own daily goal),
+    /// allowed hours and a parent's lock still lock, and the phone sees totals only. None:
+    /// older phone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub teen: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
@@ -78,6 +86,7 @@ impl Rules {
     pub fn keep_unknown(&mut self, old: &Rules) {
         self.allowed = self.allowed.take().or_else(|| old.allowed.clone());
         self.apps_only = self.apps_only.or(old.apps_only);
+        self.teen = self.teen.or(old.teen);
         if let Some(w) = self.web.as_mut() {
             let o = old.web.as_ref();
             w.categories = w.categories.take().or_else(|| o.and_then(|o| o.categories.clone()));
@@ -236,6 +245,7 @@ mod tests {
             allowed: Some(vec!["org.kde.gcompris".into()]),
             apps_only: Some(false),
             games: Some(vec![Game { id: "steam:570".into(), name: "Dota 2".into() }]),
+            teen: Some(true),
         };
         let wire = Channel::new(&phone, &mut phone_peer).unwrap().seal(Body::SetRules { rules: rules.clone() }, 1).unwrap();
         assert_eq!(Channel::new(&pc, &mut pc_peer).unwrap().open::<Body>(&wire).unwrap(), Body::SetRules { rules });
@@ -248,6 +258,7 @@ mod tests {
         let new = Rules {
             allowed: Some(vec!["org.kde.gcompris".into()]),
             apps_only: Some(true),
+            teen: Some(true),
             web: Some(WebRule { allow_only: Some(true), allow: Some(vec!["pbskids.org".into()]), ..Default::default() }),
             ..old.clone()
         };
@@ -258,6 +269,7 @@ mod tests {
         from_old.keep_unknown(&new);
         assert_eq!(from_old.allowed, new.allowed);
         assert_eq!(from_old.apps_only, Some(true));
+        assert_eq!(from_old.teen, Some(true), "an older phone doesn't switch teen mode off");
         let w = from_old.web.unwrap();
         assert_eq!((w.allow_only, w.allow.as_deref()), (Some(true), Some(&["pbskids.org".to_string()][..])));
         assert!(w.safesearch, "what the older phone did send stays");

@@ -20,6 +20,7 @@ rust.Rules _copy(
   rust.WebRule? Function()? web,
   List<String>? allowed,
   bool? appsOnly,
+  bool? teen,
 }) => rust.Rules(
   user: r.user,
   schoolMinutes: school ?? r.schoolMinutes,
@@ -31,6 +32,7 @@ rust.Rules _copy(
   allowed: allowed ?? r.allowed,
   appsOnly: appsOnly ?? r.appsOnly,
   games: r.games,
+  teen: teen ?? r.teen,
 );
 
 /// Ready-made lists the PC's resolver downloads (hearth_core::CATEGORIES), in words.
@@ -65,6 +67,7 @@ final _demoRules = [
     allowed: [],
     appsOnly: false,
     games: [],
+    teen: false,
   ),
   rust.Rules(
     user: 'Leo',
@@ -77,6 +80,7 @@ final _demoRules = [
     allowed: [],
     appsOnly: false,
     games: [],
+    teen: false,
   ),
 ];
 
@@ -187,7 +191,25 @@ class _RulesScreenState extends State<RulesScreen> {
         ),
         if (all.length < 2) Text(live ? Hub.display(r.user) : r.user, style: display(18, weight: 700, color: ink)),
         const SizedBox(height: 16),
-        _section('Screen time a day', [
+        // An older PC ignores it, so it isn't offered there.
+        if (h == null || h.pcProto >= 10) ...[
+          _section('Teen mode', [
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              value: r.teen,
+              onChanged: (v) => _edit(h, _copy(r, teen: v)),
+              activeTrackColor: const Color(0xFF1F9A8A),
+              title: Text('${live ? Hub.display(r.user) : r.user} manages their own time', style: body(15)),
+              subtitle: Text(
+                'Daily time and app limits only warn; they set their own goal. Allowed hours and '
+                'your lock still apply. You see totals only: no apps, sites or alerts.',
+                style: body(12, color: C.muted),
+              ),
+            ),
+          ]),
+          const SizedBox(height: 14),
+        ],
+        _section(r.teen ? 'Suggested time a day' : 'Screen time a day', [
           _stepper('School days', r.schoolMinutes, (v) => _edit(h, _copy(r, school: v))),
           const SizedBox(height: 12),
           _stepper('Weekends', r.weekendMinutes, (v) => _edit(h, _copy(r, weekend: v))),

@@ -121,6 +121,7 @@ impl ChildRule {
             allowed: (!self.always_allowed.is_empty()).then(|| self.always_allowed.clone()),
             apps_only: None,
             games: None,
+            teen: None,
         })
     }
 }

@@ -28,6 +28,7 @@
 - **Per-app limits:** minutes per day for single apps (native, Flatpak and Snap), or block an app entirely.
 - **Web filtering:** SafeSearch and blocked sites per child, through a built-in DNS resolver that applies only to that child's account.
 - **Asking for more time:** the child asks from the PC; the parent gets a notification on their phone and answers with one tap.
+- **Teen mode:** per child, the daily time and app limits only warn: the teen sets their own daily goal ("My screen time" → Set my goal) and gets one note when they reach it. Allowed hours and a parent's lock still apply, and the parent app shows totals only: no apps, site names or tamper alerts.
 - **Parent app (Android, and Linux desktop):** today's usage, a 7-day history, rules and requests, live from the PC. On a Linux desktop it pairs by typing the code that `hearthd setup` shows, and notifies while it's running (no wake-ups while closed).
 
 > [!NOTE]

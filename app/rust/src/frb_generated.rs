@@ -885,6 +885,7 @@ impl SseDecode for crate::api::Kid {
         let mut var_allowed = <bool>::sse_decode(deserializer);
         let mut var_blocked = <Vec<String>>::sse_decode(deserializer);
         let mut var_blockedN = <u32>::sse_decode(deserializer);
+        let mut var_teen = <bool>::sse_decode(deserializer);
         return crate::api::Kid {
             user: var_user,
             used_s: var_usedS,
@@ -895,6 +896,7 @@ impl SseDecode for crate::api::Kid {
             allowed: var_allowed,
             blocked: var_blocked,
             blocked_n: var_blockedN,
+            teen: var_teen,
         };
     }
 }
@@ -1166,6 +1168,7 @@ impl SseDecode for crate::api::Rules {
         let mut var_allowed = <Vec<String>>::sse_decode(deserializer);
         let mut var_appsOnly = <bool>::sse_decode(deserializer);
         let mut var_games = <Vec<crate::api::Game>>::sse_decode(deserializer);
+        let mut var_teen = <bool>::sse_decode(deserializer);
         return crate::api::Rules {
             user: var_user,
             school_minutes: var_schoolMinutes,
@@ -1177,6 +1180,7 @@ impl SseDecode for crate::api::Rules {
             allowed: var_allowed,
             apps_only: var_appsOnly,
             games: var_games,
+            teen: var_teen,
         };
     }
 }
@@ -1408,6 +1412,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::Kid {
             self.allowed.into_into_dart().into_dart(),
             self.blocked.into_into_dart().into_dart(),
             self.blocked_n.into_into_dart().into_dart(),
+            self.teen.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -1503,6 +1508,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::Rules {
             self.allowed.into_into_dart().into_dart(),
             self.apps_only.into_into_dart().into_dart(),
             self.games.into_into_dart().into_dart(),
+            self.teen.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -1642,6 +1648,7 @@ impl SseEncode for crate::api::Kid {
         <bool>::sse_encode(self.allowed, serializer);
         <Vec<String>>::sse_encode(self.blocked, serializer);
         <u32>::sse_encode(self.blocked_n, serializer);
+        <bool>::sse_encode(self.teen, serializer);
     }
 }
 
@@ -1866,6 +1873,7 @@ impl SseEncode for crate::api::Rules {
         <Vec<String>>::sse_encode(self.allowed, serializer);
         <bool>::sse_encode(self.apps_only, serializer);
         <Vec<crate::api::Game>>::sse_encode(self.games, serializer);
+        <bool>::sse_encode(self.teen, serializer);
     }
 }
 

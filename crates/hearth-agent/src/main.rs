@@ -15,6 +15,7 @@ trait Daemon {
     fn request_extension(&self, minutes: u32, reason: &str) -> zbus::Result<String>;
     fn my_day(&self) -> zbus::Result<String>;
     fn use_pin(&self, pin: &str, minutes: u32) -> zbus::Result<String>;
+    fn set_my_goal(&self, minutes: u32) -> zbus::Result<String>;
 }
 
 /// Practice reports (open schema, see hearthd's Events1): the reading log uses it.
@@ -399,7 +400,8 @@ async fn show() -> zbus::Result<()> {
         }
     };
     let limited = !text.starts_with("Hearth doesn't") && !text.starts_with("Hearth isn't");
-    let (title, ask) = ("My screen time", "Ask for more time");
+    let teen = text.starts_with("Teen mode"); // hearthd's my_day starts a teen's text so
+    let (title, ask) = ("My screen time", if teen { "Set my goal" } else { "Ask for more time" });
     let z = markup(&text);
     let pressed = if limited {
         dialog(
@@ -413,6 +415,18 @@ async fn show() -> zbus::Result<()> {
         if pressed.is_none() && which_dialog().is_none() {
             println!("{text}"); // no dialog program: the terminal at least
         }
+        return Ok(());
+    }
+    if teen {
+        let q = "Your own goal for a day: Hearth tells you when you reach it.";
+        let Some(goal) = dialog(
+            &["--list", "--radiolist", "--title", ask, "--text", q, "--column", "", "--column", "Minutes", "FALSE", "60", "FALSE", "90", "TRUE", "120", "FALSE", "180", "FALSE", "240", "--hide-header"],
+            &["--title", ask, "--combobox", q, "60", "90", "120", "180", "240", "--default", "120"],
+        ) else {
+            return Ok(());
+        };
+        let reply = daemon.set_my_goal(goal.trim().parse().unwrap_or(120)).await.unwrap_or_else(|e| format!("Couldn't set it: {e}"));
+        dialog(&["--info", "--title", ask, "--text", &markup(&reply)], &["--title", ask, "--msgbox", &reply]);
         return Ok(());
     }
     let how_long = "How many more minutes?";

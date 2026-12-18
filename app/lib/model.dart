@@ -17,6 +17,7 @@ class Child {
     this.parentLock = false,
     this.blocked = const [],
     this.blockedN = 0,
+    this.teen = false,
   });
 
   final String name;
@@ -24,6 +25,7 @@ class Child {
   final Color tint; // pale version: ring track, pills
   final Color ink; // dark version: text on tint (passes 4.5:1)
   final int usedMin;
+  final bool teen; // teen mode: limits only warn, totals only
   final int limitMin;
   final bool locked;
   final String note; // e.g. "Minecraft open · 38 min today"

@@ -40,6 +40,10 @@ pub struct Child {
     pub closes: HashMap<String, Vec<Instant>>,
     /// Times the child unlocked a paused session (time up, apps frozen) since time ran out.
     pub unlocks: u32,
+    /// Teen mode: the teen's own daily goal in minutes (None = the rules' daily minutes), and
+    /// whether they were told today that they reached it.
+    pub goal: Option<u64>,
+    pub goal_told: bool,
 }
 
 impl Child {
@@ -125,8 +129,11 @@ pub fn load(store: &store::Store, day: &str, r: config::ChildRule, uid: u32) -> 
         alerted: Default::default(),
         closes: Default::default(),
         unlocks: 0,
+        goal: None,
+        goal_told: false,
     };
     c.set_rules(rules).with_context(|| format!("saved rules for {}", c.user))?;
+    c.goal = store.setting(&format!("goal:{}", c.user))?.and_then(|g| g.parse().ok());
     Ok(c)
 }
 
@@ -156,7 +163,9 @@ pub fn history_body(children: &[Child], store: &store::Store) -> anyhow::Result<
             let limit = c.days[date.weekday().num_days_from_monday() as usize].minutes as i64 * 60;
             days.push(hearth_core::DayUse { date: key, used_s: used, extra_s: extra, limit_s: limit });
         }
-        let apps = store.apps_since(c.uid, &from)?.into_iter().map(|(app, seconds)| hearth_core::AppUse { app, seconds }).collect();
+        // Teen mode: totals only.
+        let apps = if c.rules.teen == Some(true) { vec![] } else { store.apps_since(c.uid, &from)? };
+        let apps = apps.into_iter().map(|(app, seconds)| hearth_core::AppUse { app, seconds }).collect();
         out.push(hearth_core::ChildHistory { user: c.user.clone(), days, apps });
     }
     Ok(hearth_core::Body::History { children: out })
@@ -197,6 +206,8 @@ pub fn status_body(children: &[Child], shared: &api::Shared) -> hearth_core::Bod
                     "limit"
                 };
                 let (blocked, blocked_n) = blocked.get(&c.user).cloned().unwrap_or_default();
+                let teen = c.rules.teen == Some(true);
+                let blocked = if teen { vec![] } else { blocked }; // teen mode: the count only
                 hearth_core::ChildStatus {
                     user: c.user.clone(),
                     used_s: c.used.as_secs() as i64,
@@ -205,6 +216,7 @@ pub fn status_body(children: &[Child], shared: &api::Shared) -> hearth_core::Bod
                     reason: reason.into(),
                     blocked,
                     blocked_n,
+                    teen,
                 }
             })
             .collect(),
@@ -241,7 +253,15 @@ pub fn my_day(c: &Child, left_s: i64, weekday: usize) -> String {
     let games = crate::config::home_of(&passwd, &c.user).map(|h| crate::apps::steam_games(&h)).unwrap_or_default();
     let mut out = Vec::new();
     let used = hm(c.used.as_secs());
-    out.push(if left_s < 0 { format!("No daily limit · {used} used today") } else { format!("{} left today · {used} used", hm(left_s as u64)) });
+    let teen = c.rules.teen == Some(true);
+    out.push(if teen {
+        // the agent's status window looks for this start to offer "Set my goal"
+        format!("Teen mode: you set your own limits · {used} used today · your goal: {}", hm(c.goal.unwrap_or(c.days[weekday].minutes) * 60))
+    } else if left_s < 0 {
+        format!("No daily limit · {used} used today")
+    } else {
+        format!("{} left today · {used} used", hm(left_s as u64))
+    });
     if c.parent_lock {
         out.push("Your parent locked the PC for today.".into());
     } else if c.only_allowed {
@@ -256,6 +276,7 @@ pub fn my_day(c: &Child, left_s: i64, weekday: usize) -> String {
         .rules
         .apps
         .iter()
+        .filter(|_| !teen)
         .map(|a| match a.minutes {
             0 => format!("{} blocked", app_name(&a.app, &games)),
             m => format!("{} {} of {}", app_name(&a.app, &games), hm(c.app_used.get(&a.app).map_or(0, |d| d.as_secs())), hm(m as u64 * 60)),
@@ -321,6 +342,8 @@ mod tests {
             alerted: Default::default(),
             closes: Default::default(),
             unlocks: 0,
+            goal: None,
+            goal_told: false,
         };
         c.rules.apps = vec![hearth_core::AppRule { app: "minecraft".into(), minutes: 60 }, hearth_core::AppRule { app: "org.vinegarhq.Sober".into(), minutes: 0 }];
         c.rules.allowed = Some(vec!["org.kde.gcompris".into()]);
@@ -337,5 +360,15 @@ mod tests {
         );
         c.parent_lock = true;
         assert!(super::my_day(&c, -1, 1).starts_with("No daily limit · 40 min used today\nYour parent locked the PC for today."));
+
+        // Teen mode: their own goal, no app list (the agent looks for the "Teen mode" start).
+        c.parent_lock = false;
+        c.rules.teen = Some(true);
+        c.days[0].minutes = 120;
+        let teen = super::my_day(&c, -1, 0);
+        assert!(teen.starts_with("Teen mode: you set your own limits · 40 min used today · your goal: 2 h\nAllowed today: 07:00–20:30"));
+        assert!(!teen.contains("Minecraft"));
+        c.goal = Some(90);
+        assert!(super::my_day(&c, -1, 0).contains("your goal: 1 h 30 min"));
     }
 }

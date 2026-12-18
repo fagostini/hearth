@@ -368,6 +368,9 @@ class Kid {
   final List<String> blocked;
   final int blockedN;
 
+  /// Teen mode (protocol 10): limits only warn; the PC sends totals only.
+  final bool teen;
+
   const Kid({
     required this.user,
     required this.usedS,
@@ -378,6 +381,7 @@ class Kid {
     required this.allowed,
     required this.blocked,
     required this.blockedN,
+    required this.teen,
   });
 
   @override
@@ -390,7 +394,8 @@ class Kid {
       parent.hashCode ^
       allowed.hashCode ^
       blocked.hashCode ^
-      blockedN.hashCode;
+      blockedN.hashCode ^
+      teen.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -405,7 +410,8 @@ class Kid {
           parent == other.parent &&
           allowed == other.allowed &&
           blocked == other.blocked &&
-          blockedN == other.blockedN;
+          blockedN == other.blockedN &&
+          teen == other.teen;
 }
 
 @freezed
@@ -476,6 +482,9 @@ class Rules {
   /// The child's installed Steam games (protocol 9), to offer as apps to limit.
   final List<Game> games;
 
+  /// Teen mode (protocol 10).
+  final bool teen;
+
   const Rules({
     required this.user,
     required this.schoolMinutes,
@@ -487,6 +496,7 @@ class Rules {
     required this.allowed,
     required this.appsOnly,
     required this.games,
+    required this.teen,
   });
 
   @override
@@ -500,7 +510,8 @@ class Rules {
       web.hashCode ^
       allowed.hashCode ^
       appsOnly.hashCode ^
-      games.hashCode;
+      games.hashCode ^
+      teen.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -516,7 +527,8 @@ class Rules {
           web == other.web &&
           allowed == other.allowed &&
           appsOnly == other.appsOnly &&
-          games == other.games;
+          games == other.games &&
+          teen == other.teen;
 }
 
 class WebRule {
