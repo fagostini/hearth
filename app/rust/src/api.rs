@@ -59,6 +59,8 @@ pub struct Rules {
     pub games: Vec<Game>,
     /// Teen mode (protocol 10).
     pub teen: bool,
+    /// "YYYY-MM": teen mode switches itself on from that month; "" = none.
+    pub teen_from: String,
 }
 
 pub struct AppRule {
@@ -115,6 +117,7 @@ impl From<hearth_core::Rules> for Rules {
             apps_only: r.apps_only.unwrap_or(false),
             games: r.games.unwrap_or_default().into_iter().map(|g| Game { id: g.id, name: g.name }).collect(),
             teen: r.teen.unwrap_or(false),
+            teen_from: r.teen_from.unwrap_or_default(),
         }
     }
 }
@@ -139,6 +142,7 @@ impl From<Rules> for hearth_core::Rules {
             apps_only: Some(r.apps_only),
             games: None, // the PC's list, not sent back
             teen: Some(r.teen),
+            teen_from: Some(r.teen_from),
         }
     }
 }

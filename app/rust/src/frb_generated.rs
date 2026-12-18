@@ -1169,6 +1169,7 @@ impl SseDecode for crate::api::Rules {
         let mut var_appsOnly = <bool>::sse_decode(deserializer);
         let mut var_games = <Vec<crate::api::Game>>::sse_decode(deserializer);
         let mut var_teen = <bool>::sse_decode(deserializer);
+        let mut var_teenFrom = <String>::sse_decode(deserializer);
         return crate::api::Rules {
             user: var_user,
             school_minutes: var_schoolMinutes,
@@ -1181,6 +1182,7 @@ impl SseDecode for crate::api::Rules {
             apps_only: var_appsOnly,
             games: var_games,
             teen: var_teen,
+            teen_from: var_teenFrom,
         };
     }
 }
@@ -1509,6 +1511,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::Rules {
             self.apps_only.into_into_dart().into_dart(),
             self.games.into_into_dart().into_dart(),
             self.teen.into_into_dart().into_dart(),
+            self.teen_from.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -1874,6 +1877,7 @@ impl SseEncode for crate::api::Rules {
         <bool>::sse_encode(self.apps_only, serializer);
         <Vec<crate::api::Game>>::sse_encode(self.games, serializer);
         <bool>::sse_encode(self.teen, serializer);
+        <String>::sse_encode(self.teen_from, serializer);
     }
 }
 

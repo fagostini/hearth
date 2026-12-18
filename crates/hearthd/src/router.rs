@@ -231,6 +231,30 @@ impl Daemon {
 
     /// Keep a parent action for the audit list; with `tell`, send it to the other phones
     /// (not `from`, which did it) so a second parent hears about it.
+    /// Teen mode by date: from the month in `teen_from` it switches itself on, once (the
+    /// field is cleared, so a parent can switch it off again); every phone is told.
+    pub fn teen_by_date(&mut self) {
+        let month = self.day.get(..7).unwrap_or_default().to_string();
+        let mut changed = Vec::new();
+        for c in &mut self.children {
+            if !teen_due(c.rules.teen_from.as_deref(), &month) {
+                continue;
+            }
+            let rules = hearth_core::Rules { teen: Some(true), teen_from: None, ..c.rules.clone() };
+            match c.set_rules(rules.clone()).and_then(|()| self.store.save_rules(&rules)) {
+                Ok(()) => changed.push(c.user.clone()),
+                Err(e) => warn!(user = c.user, "{e:#}: teen mode not switched on"),
+            }
+        }
+        for user in &changed {
+            info!(user, "teen mode on: the date the parents set");
+            self.audit("PC", "", "teen", user, 0, true);
+        }
+        if let Some(r) = self.relay.as_mut().filter(|_| !changed.is_empty()) {
+            r.broadcast(crate::child::rules_body(&self.children));
+        }
+    }
+
     fn audit(&mut self, who: &str, from: &str, kind: &str, user: &str, n: u32, tell: bool) {
         let e = hearth_core::AuditEntry { at: chrono::Utc::now().timestamp(), who: who.into(), kind: kind.into(), user: user.into(), n };
         if let Err(e) = self.store.audit_add(&e) {
@@ -323,5 +347,22 @@ impl Daemon {
             }
             Err(e) => e,
         }
+    }
+}
+
+/// `teen_from` ("YYYY-MM", "" = none) has come in `month` ("YYYY-MM").
+fn teen_due(teen_from: Option<&str>, month: &str) -> bool {
+    teen_from.is_some_and(|f| !f.is_empty() && month >= f)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn teen_by_date() {
+        assert!(super::teen_due(Some("2027-03"), "2027-03"));
+        assert!(super::teen_due(Some("2027-03"), "2028-01"));
+        assert!(!super::teen_due(Some("2027-03"), "2027-02"));
+        assert!(!super::teen_due(Some(""), "2027-03"));
+        assert!(!super::teen_due(None, "2027-03"));
     }
 }

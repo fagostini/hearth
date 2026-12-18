@@ -256,6 +256,7 @@ String auditText(rust.AuditItem e) {
     'lock' => '${e.who} locked $name for today',
     'unlock' => '${e.who} unlocked $name',
     'rules' => '${e.who} changed $name\'s rules',
+    'teen' => 'Teen mode switched on for $name (the date you set)',
     _ => '${e.who}: ${e.kind} for $name',
   };
 }

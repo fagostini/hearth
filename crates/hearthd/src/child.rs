@@ -54,6 +54,9 @@ impl Child {
         let allowed = rules.allowed.as_deref().unwrap_or_default();
         anyhow::ensure!(allowed.len() <= 50, "at most 50 always-allowed apps");
         anyhow::ensure!(allowed.iter().all(|a| !a.is_empty() && a.len() <= 255), "always-allowed app IDs must be 1-255 characters");
+        if let Some(m) = rules.teen_from.as_deref().filter(|m| !m.is_empty()) {
+            anyhow::ensure!(m.len() == 7 && chrono::NaiveDate::parse_from_str(&format!("{m}-01"), "%Y-%m-%d").is_ok(), "teen mode date must be YYYY-MM");
+        }
         self.app_limits = rules.apps.iter().map(|a| (a.app.clone(), Duration::from_secs(a.minutes as u64 * 60))).collect();
         self.rules = rules;
         Ok(())

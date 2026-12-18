@@ -71,6 +71,10 @@ pub struct Rules {
     /// older phone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub teen: Option<bool>,
+    /// "YYYY-MM": from that month teen mode switches itself on, once (the PC then clears
+    /// this, so a parent can switch it off again). "" = none. None: older phone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub teen_from: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
@@ -87,6 +91,7 @@ impl Rules {
         self.allowed = self.allowed.take().or_else(|| old.allowed.clone());
         self.apps_only = self.apps_only.or(old.apps_only);
         self.teen = self.teen.or(old.teen);
+        self.teen_from = self.teen_from.take().or_else(|| old.teen_from.clone());
         if let Some(w) = self.web.as_mut() {
             let o = old.web.as_ref();
             w.categories = w.categories.take().or_else(|| o.and_then(|o| o.categories.clone()));
@@ -246,6 +251,7 @@ mod tests {
             apps_only: Some(false),
             games: Some(vec![Game { id: "steam:570".into(), name: "Dota 2".into() }]),
             teen: Some(true),
+            teen_from: Some("2027-09".into()),
         };
         let wire = Channel::new(&phone, &mut phone_peer).unwrap().seal(Body::SetRules { rules: rules.clone() }, 1).unwrap();
         assert_eq!(Channel::new(&pc, &mut pc_peer).unwrap().open::<Body>(&wire).unwrap(), Body::SetRules { rules });

@@ -122,6 +122,7 @@ impl ChildRule {
             apps_only: None,
             games: None,
             teen: None,
+            teen_from: None,
         })
     }
 }

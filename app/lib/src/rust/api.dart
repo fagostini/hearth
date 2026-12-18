@@ -485,6 +485,9 @@ class Rules {
   /// Teen mode (protocol 10).
   final bool teen;
 
+  /// "YYYY-MM": teen mode switches itself on from that month; "" = none.
+  final String teenFrom;
+
   const Rules({
     required this.user,
     required this.schoolMinutes,
@@ -497,6 +500,7 @@ class Rules {
     required this.appsOnly,
     required this.games,
     required this.teen,
+    required this.teenFrom,
   });
 
   @override
@@ -511,7 +515,8 @@ class Rules {
       allowed.hashCode ^
       appsOnly.hashCode ^
       games.hashCode ^
-      teen.hashCode;
+      teen.hashCode ^
+      teenFrom.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -528,7 +533,8 @@ class Rules {
           allowed == other.allowed &&
           appsOnly == other.appsOnly &&
           games == other.games &&
-          teen == other.teen;
+          teen == other.teen &&
+          teenFrom == other.teenFrom;
 }
 
 class WebRule {

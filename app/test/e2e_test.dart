@@ -84,6 +84,7 @@ void main() {
         appsOnly: before.appsOnly,
         games: const [],
         teen: false,
+        teenFrom: '',
       );
       hub.rules.remove(user); // so we wait for the PC's answer, not our own copy
       await rust.setRules(statePath: hub.statePath, stateKey: hub.stateKey, rules: want);
@@ -103,6 +104,7 @@ void main() {
         appsOnly: false,
         games: const [],
         teen: false,
+        teenFrom: '',
       );
       await rust.setRules(statePath: hub.statePath, stateKey: hub.stateKey, rules: bad);
       await until(() => hub.notice != null, 'refusal notice');

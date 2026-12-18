@@ -21,6 +21,7 @@ rust.Rules _copy(
   List<String>? allowed,
   bool? appsOnly,
   bool? teen,
+  String? teenFrom,
 }) => rust.Rules(
   user: r.user,
   schoolMinutes: school ?? r.schoolMinutes,
@@ -33,6 +34,7 @@ rust.Rules _copy(
   appsOnly: appsOnly ?? r.appsOnly,
   games: r.games,
   teen: teen ?? r.teen,
+  teenFrom: teenFrom ?? r.teenFrom,
 );
 
 /// Ready-made lists the PC's resolver downloads (hearth_core::CATEGORIES), in words.
@@ -68,6 +70,7 @@ final _demoRules = [
     appsOnly: false,
     games: [],
     teen: false,
+    teenFrom: '',
   ),
   rust.Rules(
     user: 'Leo',
@@ -81,6 +84,7 @@ final _demoRules = [
     appsOnly: false,
     games: [],
     teen: false,
+    teenFrom: '',
   ),
 ];
 
@@ -206,6 +210,36 @@ class _RulesScreenState extends State<RulesScreen> {
                 style: body(12, color: C.muted),
               ),
             ),
+            if (!r.teen)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text('Switch on by itself', style: body(15)),
+                subtitle: Text(
+                  r.teenFrom.isEmpty ? 'Not set · for example the month they turn 13' : 'From ${_month(r.teenFrom)}',
+                  style: body(12, color: C.muted),
+                ),
+                trailing: r.teenFrom.isEmpty
+                    ? const Icon(Icons.event_outlined)
+                    : IconButton(
+                        icon: const Icon(Icons.close),
+                        tooltip: 'Clear the date',
+                        onPressed: () => _edit(h, _copy(r, teenFrom: '')),
+                      ),
+                onTap: () async {
+                  final now = DateTime.now();
+                  final d = await showDatePicker(
+                    context: context,
+                    helpText: 'Teen mode from (the month counts)',
+                    initialDate: DateTime(now.year + 1, now.month),
+                    firstDate: DateTime(now.year, now.month),
+                    lastDate: DateTime(now.year + 18),
+                    initialDatePickerMode: DatePickerMode.year,
+                  );
+                  if (d != null) {
+                    _edit(h, _copy(r, teenFrom: '${d.year}-${d.month.toString().padLeft(2, '0')}'));
+                  }
+                },
+              ),
           ]),
           const SizedBox(height: 14),
         ],
@@ -788,4 +822,25 @@ class _RulesScreenState extends State<RulesScreen> {
       ),
     );
   }
+}
+
+/// "2027-03" -> "March 2027".
+String _month(String ym) {
+  const names = [
+    'January',
+    'February',
+    'March',
+    'April',
+    'May',
+    'June',
+    'July',
+    'August',
+    'September',
+    'October',
+    'November',
+    'December',
+  ];
+  final p = ym.split('-');
+  final m = p.length == 2 ? int.tryParse(p[1]) : null;
+  return m == null || m < 1 || m > 12 ? ym : '${names[m - 1]} ${p[0]}';
 }

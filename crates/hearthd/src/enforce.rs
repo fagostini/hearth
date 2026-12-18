@@ -117,6 +117,7 @@ fn close(closing: &mut HashMap<apps::Target, Instant>, now: Instant, user: &str,
 
 impl Daemon {
     pub async fn tick(&mut self) {
+        self.teen_by_date(); // the day it switches lags midnight by one tick
         let st = &mut self.enf;
         let now = Instant::now();
         let delta = capped(now - st.last, TICK);
