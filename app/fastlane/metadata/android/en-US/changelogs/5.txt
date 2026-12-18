@@ -1,5 +1,12 @@
-First F-Droid release.
+First F-Droid release. Needs Hearth 0.2.0 on the PC.
 
-- Pairing is only saved once the PC answers, so an expired code no longer replaces a working pairing.
-- The web filtering card shows your real rules.
-- Per-app limits also catch apps started from a terminal or under another name (needs the matching PC update).
+- Lock a child or give extra time without a request
+- Always-allowed apps and allowlist mode
+- Alerts when rules are being dodged
+- Real "blocked today" sites, category blocklists, AI chat names
+- Teen mode
+- Steam per-game limits
+- Activity list for two parents
+- Several PCs on one phone
+- Last known state when the PC is offline
+- Optional Learning, Home network and Tutor modules
