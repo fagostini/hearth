@@ -85,7 +85,8 @@ class TodayScreen extends StatelessWidget {
                     LiveDot(color: h?.problem == null && stale == null ? const Color(0xFF1F9A8A) : C.muted),
                     const SizedBox(width: 8),
                     Text(
-                      h?.problem != null || stale != null ? 'Family PC · offline' : 'Family PC',
+                      '${h?.name ?? 'Family PC'}${h?.problem != null || stale != null ? ' · offline' : ''}',
+
                       style: body(12, weight: 600, color: const Color(0xFF13776A), height: 1.2),
                     ),
                   ],
@@ -280,8 +281,19 @@ Future<void> _pcSheet(BuildContext context) async {
         children: [
           Padding(
             padding: const EdgeInsets.all(16),
-            child: Text('Family PC', style: display(20, weight: 700)),
+            child: Text(h?.name ?? 'Family PC', style: display(20, weight: 700)),
           ),
+          // Several PCs (another home, a PC per child): which one is on screen.
+          if (hubs.length > 1)
+            for (final other in hubs.where((o) => o != h))
+              ListTile(
+                leading: const Icon(Icons.computer_outlined),
+                title: Text('Show ${other.name}'),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  selectHub(other);
+                },
+              ),
           if (h?.problem case final p?)
             ListTile(
               leading: const Icon(Icons.error_outline),
@@ -296,6 +308,58 @@ Future<void> _pcSheet(BuildContext context) async {
               Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PairScreen()));
             },
           ),
+          if (h != null && h.paired) ...[
+            ListTile(
+              leading: const Icon(Icons.add_to_queue_outlined),
+              title: const Text('Add another PC'),
+              subtitle: Text('Another home, or a PC of its own', style: body(12, color: C.muted)),
+              onTap: () async {
+                Navigator.of(ctx).pop();
+                final n = await Hub.another(hubs);
+                if (!context.mounted) return;
+                await Navigator.of(context).push(MaterialPageRoute(builder: (_) => PairScreen(target: n)));
+                if (n.paired) {
+                  hubs.add(n);
+                  Push.adopt(n);
+                  selectHub(n);
+                }
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.edit_outlined),
+              title: const Text('Rename this PC'),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                _rename(context, h);
+              },
+            ),
+            if (h != hubs.first)
+              ListTile(
+                leading: const Icon(Icons.link_off),
+                title: Text('Remove ${h.name} from this phone'),
+                onTap: () async {
+                  Navigator.of(ctx).pop();
+                  final sure = await showDialog<bool>(
+                    context: context,
+                    builder: (c) => AlertDialog(
+                      title: Text('Remove ${h.name}?'),
+                      content: const Text(
+                        'This phone stops seeing it. To pair it again, run hearthd setup on that PC. '
+                        'On the PC, sudo hearthd unpair removes this phone there too.',
+                      ),
+                      actions: [
+                        TextButton(onPressed: () => Navigator.of(c).pop(false), child: const Text('Cancel')),
+                        FilledButton(onPressed: () => Navigator.of(c).pop(true), child: const Text('Remove')),
+                      ],
+                    ),
+                  );
+                  if (sure != true) return;
+                  hubs.remove(h);
+                  selectHub(hubs.first);
+                  h.forget();
+                },
+              ),
+          ],
           if (h == null || h.pcProto >= 8)
             ListTile(
               leading: const Icon(Icons.history),
@@ -420,4 +484,25 @@ String? webSummary(Iterable<rust.Rules> rules, [Iterable<Child> kids = const []]
       : sites == 1
       ? '1 blocked site'
       : '$sites blocked sites'}';
+}
+
+Future<void> _rename(BuildContext context, Hub h) async {
+  final field = TextEditingController(text: h.name);
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (c) => AlertDialog(
+      title: const Text('Name this PC'),
+      content: TextField(
+        controller: field,
+        autofocus: true,
+        maxLength: 30,
+        decoration: const InputDecoration(hintText: "Grandma's PC"),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(c).pop(false), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.of(c).pop(true), child: const Text('Save')),
+      ],
+    ),
+  );
+  if (ok == true && field.text.trim().isNotEmpty) h.rename(field.text);
 }

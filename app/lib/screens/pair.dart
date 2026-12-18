@@ -6,15 +6,19 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_zxing/flutter_zxing.dart';
 
+import '../hub.dart';
 import '../main.dart';
 
 // ---------- Pair ----------
 
 class PairScreen extends StatefulWidget {
-  const PairScreen({super.key, this.first = false});
+  const PairScreen({super.key, this.first = false, this.target});
 
   /// Shown as the app's first screen (no back button).
   final bool first;
+
+  /// Pair this one (another PC) instead of the PC on screen.
+  final Hub? target;
   @override
   State<PairScreen> createState() => _PairScreenState();
 }
@@ -40,7 +44,7 @@ class _PairScreenState extends State<PairScreen> with SingleTickerProviderStateM
 
   Future<void> _onDetect(BarcodeCapture capture) async {
     final code = capture.barcode.text;
-    final h = hub;
+    final h = widget.target ?? hub;
     if (code.isEmpty || code == tried || busy || h == null) return;
     tried = code; // the camera sees the same code every frame: try each once
     setState(() {
@@ -201,7 +205,7 @@ class _PairScreenState extends State<PairScreen> with SingleTickerProviderStateM
                     ),
                     const SizedBox(height: 14),
                     OutlinedButton(
-                      onPressed: () => _typeCode(context, name.text),
+                      onPressed: () => _typeCode(context, name.text, widget.target ?? hub),
                       style: OutlinedButton.styleFrom(
                         minimumSize: const Size.fromHeight(52),
                         foregroundColor: Colors.white,
@@ -236,7 +240,7 @@ String pairingError(String code, Object e) {
 }
 
 /// Paste the code shown on the PC (`sudo hearthd pair --text` prints it).
-Future<void> _typeCode(BuildContext context, String phoneName) async {
+Future<void> _typeCode(BuildContext context, String phoneName, Hub? target) async {
   final field = TextEditingController();
   String? error;
   var busy = false;
@@ -263,7 +267,7 @@ Future<void> _typeCode(BuildContext context, String phoneName) async {
             onPressed: busy
                 ? null
                 : () async {
-                    final h = hub;
+                    final h = target;
                     if (h == null) return Navigator.of(ctx).pop();
                     set(() => busy = true);
                     try {

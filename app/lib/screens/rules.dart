@@ -516,6 +516,23 @@ class _RulesScreenState extends State<RulesScreen> {
             ],
           ],
         ]),
+        // Two homes (or a PC each): the same child's rules on another PC, in one tap.
+        if (live)
+          for (final other in hubs.where((o) => o != h && o.rules.containsKey(r.user)))
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                icon: const Icon(Icons.copy_all_outlined),
+                label: Text('Copy ${Hub.display(r.user)}\'s rules to ${other.name}'),
+                onPressed: () async {
+                  // That PC's own games list stays its own (the PC ignores it on save).
+                  await other.saveRules(_copy(r));
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Sent to ${other.name}')));
+                  }
+                },
+              ),
+            ),
       ],
     );
   }

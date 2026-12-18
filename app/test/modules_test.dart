@@ -33,4 +33,24 @@ void main() {
     again.setModule(m, false);
     expect(Hub('${dir.path}/pairing.bin', Uint8List(0)).enabledModules, isEmpty);
   });
+
+  test('several PCs: names and module choices are kept per PC', () {
+    final dir = Directory.systemTemp.createTempSync('hearth-pcs');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    const m = HearthModule(id: 'learning', cap: 'learning.v1', title: '', description: '', package: '');
+    final first = Hub('${dir.path}/pairing.bin', Uint8List(0));
+    final third = Hub('${dir.path}/pairing-3.bin', Uint8List(0));
+    expect(first.name, 'Family PC');
+    expect(third.name, 'PC 3');
+    third.rename("  Grandma's PC  ");
+    expect(Hub('${dir.path}/pairing-3.bin', Uint8List(0)).name, "Grandma's PC");
+    first.setModule(m, true);
+    expect(File('${dir.path}/modules.json').existsSync(), isTrue, reason: 'the first PC keeps the old file');
+    expect(Hub('${dir.path}/pairing-3.bin', Uint8List(0)).enabledModules, isEmpty, reason: 'its own choices');
+    third.setModule(m, true);
+    third.forget();
+    expect(dir.listSync().map((f) => f.path.split('/').last).toSet(), {
+      'modules.json',
+    }, reason: 'forget leaves the first PC alone');
+  });
 }

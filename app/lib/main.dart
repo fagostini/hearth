@@ -5,15 +5,26 @@ import 'push.dart';
 import 'screens.dart';
 import 'src/rust/frb_generated.dart';
 
-/// Live connection to the paired PC. Null in tests and previews: screens show demo data.
+/// Live connection to the PC on screen. Null in tests and previews: screens show demo data.
 Hub? hub;
+
+/// Every paired PC (several homes, or a PC per child); [hub] is the one on screen.
+List<Hub> hubs = [];
+
+/// Bumped when another PC is put on screen: the screens start over for it.
+final pcChanged = ValueNotifier(0);
+
+void selectHub(Hub h) {
+  hub = h;
+  pcChanged.value++;
+}
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await RustLib.init();
-  final Hub h;
   try {
-    h = hub = await Hub.open();
+    hubs = await Hub.openAll();
+    hub = hubs.first;
   } catch (e) {
     // Secure storage unreadable (e.g. a keystore glitch): say so instead of a blank screen.
     runApp(
@@ -31,7 +42,7 @@ Future<void> main() async {
     return;
   }
   runApp(const HearthApp());
-  await Push.start(h);
+  await Push.start(hubs);
 }
 
 /// Hourly background check, run by Android's WorkManager in a separate isolate (see
@@ -102,7 +113,12 @@ class HearthApp extends StatelessWidget {
           ),
         ),
       ),
-      home: home ?? const Shell(),
+      home:
+          home ??
+          ValueListenableBuilder(
+            valueListenable: pcChanged,
+            builder: (_, _, _) => KeyedSubtree(key: ValueKey(hub), child: const Shell()),
+          ),
     );
   }
 }

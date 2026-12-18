@@ -28,6 +28,25 @@ class Hub extends ChangeNotifier {
 
   static const _store = FlutterSecureStorage(aOptions: AndroidOptions(resetOnError: false));
 
+  /// Every paired PC (pairing.bin, pairing-2.bin, ...); the first is there even unpaired.
+  static Future<List<Hub>> openAll() async {
+    final first = await open();
+    final dir = File(first.statePath).parent;
+    final more = dir.listSync().map((f) => f.path).where((p) => RegExp(r'/pairing-\d+\.bin$').hasMatch(p)).toList()
+      ..sort((a, b) => a.length != b.length ? a.length - b.length : a.compareTo(b));
+    return [first, for (final p in more) await _openAt(p, first.stateKey)];
+  }
+
+  /// A Hub for one more PC (not paired yet): pair it, then add it to [hubs].
+  static Future<Hub> another(List<Hub> hubs) async {
+    final dir = File(hubs.first.statePath).parent.path;
+    var n = 2;
+    while (hubs.any((h) => h.statePath == '$dir/pairing-$n.bin') || File('$dir/pairing-$n.bin').existsSync()) {
+      n++;
+    }
+    return _openAt('$dir/pairing-$n.bin', hubs.first.stateKey);
+  }
+
   static Future<Hub> open() async {
     final dir = await getApplicationSupportDirectory();
     // resetOnError (default true) would silently wipe the key on one failed keystore
@@ -51,7 +70,12 @@ class Hub extends ChangeNotifier {
     }
     // No key is made here: a push can start a hidden engine alongside the app, and two
     // engines each making one would race (the pairing used one, storage kept the other).
-    final hub = Hub('${dir.path}/pairing.bin', key == null ? Uint8List(0) : base64Decode(key));
+    return _openAt('${dir.path}/pairing.bin', key == null ? Uint8List(0) : base64Decode(key));
+  }
+
+  /// Every PC's pairing file uses the same keystore key.
+  static Future<Hub> _openAt(String path, Uint8List key) async {
+    final hub = Hub(path, key);
     await hub._loadCache();
     // Listen to the relay only while on screen. A push to a closed app starts a hidden
     // engine in the same process; if it listened too, it would take each message first
@@ -85,7 +109,40 @@ class Hub extends ChangeNotifier {
   /// Not secret: it only says which features are switched on.
   late final Set<String> enabledModules = _readModules();
 
-  File get _modulesFile => File('${File(statePath).parent.path}/modules.json');
+  /// The first PC's file keeps its old name (modules.json); further PCs get their own.
+  File get _modulesFile => File(_first ? '${File(statePath).parent.path}/modules.json' : '$statePath.modules.json');
+
+  /// The first PC paired (pairing.bin); further ones are pairing-2.bin, pairing-3.bin, ...
+  bool get _first => statePath.endsWith('/pairing.bin');
+
+  /// What the parent calls this PC ("Family PC" until renamed), kept beside its pairing file.
+  String get name {
+    try {
+      final n = File('$statePath.name').readAsStringSync().trim();
+      if (n.isNotEmpty) return n;
+    } catch (_) {}
+    return _first ? 'Family PC' : 'PC ${RegExp(r'pairing-(\d+)\.bin$').firstMatch(statePath)?.group(1) ?? ''}'.trim();
+  }
+
+  void rename(String n) {
+    try {
+      File('$statePath.name').writeAsStringSync(n.trim().length > 30 ? n.trim().substring(0, 30) : n.trim());
+    } catch (e) {
+      debugPrint('hearth: name not saved: $e');
+    }
+    notifyListeners();
+  }
+
+  /// Unpair this PC on the phone: its pairing, cache, name and module choices go.
+  /// ponytail: the PC still lists this phone until `hearthd unpair` there.
+  void forget() {
+    dispose();
+    for (final f in [statePath, '$statePath.cache', '$statePath.name', _modulesFile.path]) {
+      try {
+        File(f).deleteSync();
+      } catch (_) {}
+    }
+  }
 
   Set<String> _readModules() {
     try {
