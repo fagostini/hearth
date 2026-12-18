@@ -39,3 +39,19 @@ assets = [
 ]
 maintainer-scripts = "../../packaging/deb-tutor/"
 systemd-units = [{ unit-name = "hearth-tutor", unit-scripts = "../../data/systemd", enable = true, start = true }]
+
+[package.metadata.generate-rpm]
+name = "hearth-tutor"
+summary = "Hearth tutor module: a local model that explains within the parent's topics"
+requires = { hearth = "*" }
+recommends = { ollama = "*" }
+post_install_script = "packaging/rpm/tutor-post_install.sh"
+pre_uninstall_script = "packaging/rpm/tutor-pre_uninstall.sh"
+assets = [
+    { source = "target/release/hearth-tutor", dest = "/usr/bin/hearth-tutor", mode = "755" },
+    { source = "data/systemd/hearth-tutor.service", dest = "/usr/lib/systemd/system/hearth-tutor.service", mode = "644" },
+    { source = "data/modules.d/tutor", dest = "/usr/share/hearth/modules.d/tutor", mode = "644" },
+    { source = "data/dbus/org.hearth.Module.tutor.conf", dest = "/usr/share/dbus-1/system.d/org.hearth.Module.tutor.conf", mode = "644" },
+    { source = "data/sysusers.d/hearth-tutor.conf", dest = "/usr/lib/sysusers.d/hearth-tutor.conf", mode = "644" },
+    { source = "data/applications/org.hearth.Tutor.desktop", dest = "/usr/share/applications/org.hearth.Tutor.desktop", mode = "644" },
+]

@@ -35,3 +35,17 @@ assets = [
 ]
 maintainer-scripts = "../../packaging/deb-network/"
 systemd-units = [{ unit-name = "hearth-network", unit-scripts = "../../data/systemd", enable = true, start = true }]
+
+[package.metadata.generate-rpm]
+name = "hearth-network"
+summary = "Hearth home network module: web rules and bedtimes for other devices through the PC"
+requires = { hearth = "*" }
+post_install_script = "packaging/rpm/network-post_install.sh"
+pre_uninstall_script = "packaging/rpm/network-pre_uninstall.sh"
+assets = [
+    { source = "target/release/hearth-network", dest = "/usr/bin/hearth-network", mode = "755" },
+    { source = "data/systemd/hearth-network.service", dest = "/usr/lib/systemd/system/hearth-network.service", mode = "644" },
+    { source = "data/modules.d/network", dest = "/usr/share/hearth/modules.d/network", mode = "644" },
+    { source = "data/dbus/org.hearth.Module.network.conf", dest = "/usr/share/dbus-1/system.d/org.hearth.Module.network.conf", mode = "644" },
+    { source = "data/sysusers.d/hearth-network.conf", dest = "/usr/lib/sysusers.d/hearth-network.conf", mode = "644" },
+]

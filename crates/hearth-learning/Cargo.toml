@@ -37,3 +37,18 @@ assets = [
 ]
 maintainer-scripts = "../../packaging/deb-learning/"
 systemd-units = [{ unit-name = "hearth-learning", unit-scripts = "../../data/systemd", enable = true, start = true }]
+
+[package.metadata.generate-rpm]
+name = "hearth-learning"
+summary = "Hearth learning module: homework tasks, word drill, reading log and learning minutes"
+requires = { hearth = "*" }
+post_install_script = "packaging/rpm/learning-post_install.sh"
+pre_uninstall_script = "packaging/rpm/learning-pre_uninstall.sh"
+assets = [
+    { source = "target/release/hearth-learning", dest = "/usr/bin/hearth-learning", mode = "755" },
+    { source = "data/systemd/hearth-learning.service", dest = "/usr/lib/systemd/system/hearth-learning.service", mode = "644" },
+    { source = "data/modules.d/learning", dest = "/usr/share/hearth/modules.d/learning", mode = "644" },
+    { source = "data/dbus/org.hearth.Module.learning.conf", dest = "/usr/share/dbus-1/system.d/org.hearth.Module.learning.conf", mode = "644" },
+    { source = "data/sysusers.d/hearth-learning.conf", dest = "/usr/lib/sysusers.d/hearth-learning.conf", mode = "644" },
+    { source = "data/applications/org.hearth.Homework.desktop", dest = "/usr/share/applications/org.hearth.Homework.desktop", mode = "644" },
+]
