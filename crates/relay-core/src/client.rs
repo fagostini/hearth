@@ -12,6 +12,10 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::{io::BufRead, path::Path, sync::Mutex, time::Duration};
 
 static LOCK: Mutex<()> = Mutex::new(());
+/// Held across sealing and posting, so this phone's messages reach the relay in counter
+/// order (the PC drops one older than the newest it has seen). Separate from LOCK, so a
+/// slow relay holds up other sends but not the listener.
+static SEND: Mutex<()> = Mutex::new(());
 
 #[derive(Serialize, Deserialize)]
 struct State {
@@ -141,6 +145,7 @@ fn post(url: &str, body: String) -> Result<(), ureq::Error> {
 
 /// Encrypt and send one message to the PC.
 pub fn send<B: Serialize>(path: &Path, key: Option<&StateKey>, body: B) -> Result<()> {
+    let _order = SEND.lock().unwrap();
     let _g = LOCK.lock().unwrap();
     let (mut st, me) = load(path, key)?;
     let env = Channel::new(&me, &mut st.pc)?.seal(body, now())?;

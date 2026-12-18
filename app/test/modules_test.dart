@@ -48,9 +48,14 @@ void main() {
     expect(File('${dir.path}/modules.json').existsSync(), isTrue, reason: 'the first PC keeps the old file');
     expect(Hub('${dir.path}/pairing-3.bin', Uint8List(0)).enabledModules, isEmpty, reason: 'its own choices');
     third.setModule(m, true);
+    third.remember();
+    expect(Hub.remembered([first, third]), third, reason: 'reopens on the PC shown last');
+    expect(Hub.remembered([first]), first, reason: 'a removed PC falls back to the first');
+    first.remember();
     third.forget();
     expect(dir.listSync().map((f) => f.path.split('/').last).toSet(), {
       'modules.json',
+      'last-pc',
     }, reason: 'forget leaves the first PC alone');
   });
 }

@@ -98,9 +98,17 @@ class _LearningScreenState extends State<LearningScreen> {
                 for (final t in tasks.where((t) => t['user'] == u))
                   ListTile(
                     contentPadding: EdgeInsets.zero,
-                    leading: Icon(t['done'] == true ? Icons.check_circle : Icons.radio_button_unchecked),
+                    leading: Icon(
+                      t['done'] == true ? Icons.check_circle : Icons.radio_button_unchecked,
+                      semanticLabel: t['done'] == true ? 'Done' : 'Not done yet',
+                    ),
                     title: Text('${t['text']}'),
-                    subtitle: (t['minutes'] as int? ?? 0) > 0 ? Text('+${t['minutes']} min when done') : null,
+                    subtitle: switch ((t['done'] == true, t['minutes'] as int? ?? 0)) {
+                      (true, 0) => const Text('Done today'),
+                      (true, final m) => Text('Done today · earned $m min'),
+                      (false, 0) => null,
+                      (false, final m) => Text('+$m min when done'),
+                    },
                     trailing: IconButton(
                       icon: const Icon(Icons.delete_outline),
                       tooltip: 'Remove',

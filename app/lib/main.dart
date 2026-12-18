@@ -17,6 +17,7 @@ final pcChanged = ValueNotifier(0);
 void selectHub(Hub h) {
   hub = h;
   pcChanged.value++;
+  h.remember(); // the app opens on it next time
 }
 
 Future<void> main() async {
@@ -24,7 +25,7 @@ Future<void> main() async {
   await RustLib.init();
   try {
     hubs = await Hub.openAll();
-    hub = hubs.first;
+    hub = Hub.remembered(hubs);
   } catch (e) {
     // Secure storage unreadable (e.g. a keystore glitch): say so instead of a blank screen.
     runApp(

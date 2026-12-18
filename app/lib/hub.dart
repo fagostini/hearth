@@ -133,6 +133,27 @@ class Hub extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Which PC was on screen last, kept beside the pairing files (not secret).
+  static File _lastFile(String anyPath) => File('${File(anyPath).parent.path}/last-pc');
+
+  void remember() {
+    try {
+      _lastFile(statePath).writeAsStringSync(statePath.split('/').last);
+    } catch (e) {
+      debugPrint('hearth: last PC not saved: $e');
+    }
+  }
+
+  /// The PC on screen when the app was last used, or the first.
+  static Hub remembered(List<Hub> hubs) {
+    try {
+      final name = _lastFile(hubs.first.statePath).readAsStringSync().trim();
+      return hubs.firstWhere((h) => h.statePath.endsWith('/$name'), orElse: () => hubs.first);
+    } catch (_) {
+      return hubs.first;
+    }
+  }
+
   /// Unpair this PC on the phone: its pairing, cache, name and module choices go.
   /// ponytail: the PC still lists this phone until `hearthd unpair` there.
   void forget() {
@@ -480,9 +501,7 @@ class Hub extends ChangeNotifier {
     final day = rule == null
         ? 0
         : (DateTime.now().weekday >= DateTime.saturday ? rule.weekendMinutes : rule.schoolMinutes);
-    final limit = unlimited
-        ? 0
-        : max(used + (leftS + 59) ~/ 60, (k?.hours ?? false) || (k?.parent ?? false) ? day : 0);
+    final limit = unlimited ? 0 : max(used + (leftS + 59) ~/ 60, (k?.hours ?? false) || (k?.parent ?? false) ? day : 0);
     final over = k?.over ?? false;
     final parent = k?.parent ?? false;
     return Child(
