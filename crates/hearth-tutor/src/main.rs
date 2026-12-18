@@ -143,7 +143,7 @@ fn worry(q: &str) -> bool {
 /// Ask the local model (Ollama's /api/chat, not streamed). Blocking: run off the bus thread.
 fn ask_model(system: &str, recent: &[(String, String)], q: &str) -> anyhow::Result<String> {
     let host = std::env::var("OLLAMA_HOST").unwrap_or("http://127.0.0.1:11434".into());
-    let model = std::env::var("HEARTH_TUTOR_MODEL").unwrap_or("llama3.2".into());
+    let model = std::env::var("HEARTH_TUTOR_MODEL").unwrap_or("qwen2.5:7b".into());
     let mut messages = vec![json!({"role": "system", "content": system})];
     for (pq, pa) in recent {
         messages.push(json!({"role": "user", "content": pq}));
