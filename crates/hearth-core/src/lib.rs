@@ -230,6 +230,10 @@ pub enum Body {
     Lock { user: String, on: bool },
     /// Phone -> PC (protocol 3): extra time for a child today, without a request.
     Grant { user: String, minutes: u32 },
+    /// Child's phone (Hearth Kid) -> PC: time per app on that phone for `day` ("YYYY-MM-DD"),
+    /// the totals so far. Only a device paired with `hearthd pair --child` may send it; the PC
+    /// sets `user` from the pairing, whatever the phone wrote. Never sent to parents' phones.
+    DeviceUsage { user: String, day: String, apps: Vec<AppUse> },
     /// A variant this build doesn't know (sent by a newer peer). Ignore it.
     #[serde(other)]
     Unknown,

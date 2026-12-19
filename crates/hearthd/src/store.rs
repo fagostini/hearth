@@ -70,6 +70,9 @@ const MIGRATIONS: &[&str] = &[
     "CREATE TABLE setting (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
     // Parent actions for the audit list (Body::Audit), kept 30 days.
     "CREATE TABLE audit (at INTEGER NOT NULL, who TEXT NOT NULL, kind TEXT NOT NULL, user TEXT NOT NULL, n INTEGER NOT NULL)",
+    // Time per app on a child's phone (Hearth Kid), as the phone reports it. Apart from
+    // app_usage, which the PC rewrites from memory: the two never overwrite each other.
+    "CREATE TABLE device_usage (day TEXT NOT NULL, uid INTEGER NOT NULL, app TEXT NOT NULL, seconds INTEGER NOT NULL, PRIMARY KEY (day, uid, app))",
 ];
 
 fn migrate(db: &Connection) -> anyhow::Result<()> {
@@ -207,7 +210,10 @@ impl Store {
     /// Seconds per app since `from`, most used first.
     pub fn apps_since(&self, uid: u32, from: &str) -> anyhow::Result<Vec<(String, i64)>> {
         let mut q = self.0.prepare(
-            "SELECT app, SUM(seconds) s FROM app_usage WHERE uid = ?1 AND day >= ?2 GROUP BY app ORDER BY s DESC",
+            "SELECT app, SUM(seconds) s FROM (
+                 SELECT app, seconds FROM app_usage WHERE uid = ?1 AND day >= ?2
+                 UNION ALL SELECT 'phone:' || app, seconds FROM device_usage WHERE uid = ?1 AND day >= ?2
+             ) GROUP BY app ORDER BY s DESC",
         )?;
         let rows = q.query_map(params![uid, from], |r| Ok((r.get(0)?, r.get(1)?)))?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -228,6 +234,17 @@ impl Store {
              ON CONFLICT (day, uid) DO UPDATE SET seconds = excluded.seconds",
             params![day, uid, seconds as i64],
         )?;
+        Ok(())
+    }
+
+    /// A child's phone's totals for `day`: replaces what it reported before for that day.
+    pub fn save_device_usage(&self, day: &str, uid: u32, apps: &[(String, u64)]) -> anyhow::Result<()> {
+        let tx = self.0.unchecked_transaction()?;
+        tx.execute("DELETE FROM device_usage WHERE day = ?1 AND uid = ?2", params![day, uid])?;
+        for (app, s) in apps {
+            tx.execute("INSERT INTO device_usage (day, uid, app, seconds) VALUES (?1, ?2, ?3, ?4)", params![day, uid, app, *s as i64])?;
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -259,6 +276,10 @@ mod tests {
         s.save("2026-11-20", 1001, 30).unwrap();
         assert_eq!(s.days_since(1001, "2026-11-20").unwrap(), vec![("2026-11-20".into(), 30, 0), ("2026-11-21".into(), 90, 600)]);
         assert_eq!(s.apps_since(1001, "2026-11-15").unwrap(), vec![("org.mozilla.firefox".into(), 45)]);
+        s.save_device_usage("2026-11-21", 1001, &[("YouTube".into(), 600), ("Maps".into(), 5)]).unwrap();
+        s.save_device_usage("2026-11-21", 1001, &[("YouTube".into(), 900)]).unwrap(); // replaces the day's report
+        assert_eq!(s.apps_since(1001, "2026-11-15").unwrap(), vec![("phone:YouTube".into(), 900), ("org.mozilla.firefox".into(), 45)]);
+        assert_eq!(s.load_apps("2026-11-21", 1001).unwrap().len(), 1, "phone time never enters the PC's own counting");
         let r = hearth_core::Rules { user: "mia".into(), school_minutes: 60, ..Default::default() };
         assert!(s.load_rules("mia").unwrap().is_none());
         s.save_rules(&r).unwrap();

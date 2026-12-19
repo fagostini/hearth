@@ -65,8 +65,13 @@ impl Daemon {
         }
         let (children, relay) = (&mut self.children, &mut self.relay);
         match ev {
-            api::Event::Pair(reply) => {
-                let _ = reply.send(relay.as_mut().map(|r| r.start_pairing()).ok_or_else(|| "no relay configured (set relay = \"https://…\" in hearthd.toml)".to_string()));
+            api::Event::Pair { child, reply } => {
+                let res = match (relay.as_mut(), &child) {
+                    (None, _) => Err("no relay configured (set relay = \"https://…\" in hearthd.toml)".to_string()),
+                    (Some(_), Some(u)) if !children.iter().any(|c| &c.user == u) => Err(format!("{u} isn't a child on this PC")),
+                    (Some(r), _) => Ok(r.start_pairing(child)),
+                };
+                let _ = reply.send(res);
             }
             api::Event::Phones(reply) => {
                 let _ = reply.send(relay.as_ref().map(|r| r.phones()).unwrap_or_default());
@@ -140,6 +145,18 @@ impl Daemon {
         let Some((from, body)) = r.receive(text) else { return };
         let (children, store) = (&mut self.children, &self.store);
         match body {
+            hearth_core::Body::DeviceUsage { user, day, apps } => {
+                let Some(c) = children.iter().find(|c| c.user == user) else {
+                    return warn!(child = user, "usage from the phone of someone who isn't a child here");
+                };
+                match device_usage(chrono::Local::now().date_naive(), &day, apps) {
+                    Ok(apps) => match store.save_device_usage(&day, c.uid, &apps) {
+                        Ok(()) => info!(child = user, day, apps = apps.len(), "phone usage received"),
+                        Err(e) => error!(child = user, "{e:#}: phone usage not saved"),
+                    },
+                    Err(e) => warn!(child = user, "phone usage refused: {e:#}"),
+                }
+            }
             hearth_core::Body::GetRules => {
                 r.send(&from, crate::child::rules_body(children));
             }
@@ -366,5 +383,38 @@ mod tests {
         assert!(!super::teen_due(Some("2027-03"), "2027-02"));
         assert!(!super::teen_due(Some(""), "2027-03"));
         assert!(!super::teen_due(None, "2027-03"));
+    }
+}
+
+/// A child's phone's report, checked: today or yesterday only (a late report after
+/// midnight), at most 300 apps, names cleaned and capped, at most a day per app.
+fn device_usage(today: chrono::NaiveDate, day: &str, apps: Vec<hearth_core::AppUse>) -> anyhow::Result<Vec<(String, u64)>> {
+    let d = chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d")?;
+    anyhow::ensure!(d == today || Some(d) == today.pred_opt(), "not today or yesterday");
+    anyhow::ensure!(apps.len() <= 300, "too many apps");
+    Ok(apps
+        .into_iter()
+        .map(|a| (a.app.chars().filter(|c| !c.is_control()).take(60).collect::<String>().trim().to_string(), a.seconds.clamp(0, 86_400) as u64))
+        .filter(|(a, s)| !a.is_empty() && *s > 0)
+        .collect())
+}
+
+#[cfg(test)]
+mod device_usage_tests {
+    use hearth_core::AppUse;
+
+    #[test]
+    fn phone_reports_checked() {
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 19).unwrap();
+        let apps = vec![
+            AppUse { app: "YouTube".into(), seconds: 600 },
+            AppUse { app: "\u{1b}[31mBad".into(), seconds: 999_999 },
+            AppUse { app: "Idle".into(), seconds: 0 },
+        ];
+        let ok = super::device_usage(today, "2026-12-19", apps.clone()).unwrap();
+        assert_eq!(ok, vec![("YouTube".to_string(), 600), ("[31mBad".to_string(), 86_400)]);
+        assert!(super::device_usage(today, "2026-12-18", apps.clone()).is_ok(), "yesterday, sent after midnight");
+        assert!(super::device_usage(today, "2026-12-01", apps.clone()).is_err());
+        assert!(super::device_usage(today, "tomorrow", apps).is_err());
     }
 }

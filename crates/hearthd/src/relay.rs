@@ -25,6 +25,18 @@ struct State {
     /// is protocol 1: send it nothing newer than the variants that existed then.
     #[serde(default)]
     caps: std::collections::HashMap<String, Hello>,
+    /// Children's phones (Hearth Kid, `hearthd pair --child`). Kept apart from `peers` so
+    /// nothing meant for parents (status, rules, requests, alerts) ever reaches them, and
+    /// the only thing they may send is their own usage.
+    #[serde(default)]
+    kids: Vec<Kid>,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+struct Kid {
+    peer: Peer,
+    /// The child this phone belongs to.
+    user: String,
 }
 
 /// What a phone's Hello said.
@@ -45,6 +57,7 @@ pub fn export(path: &Path) -> anyhow::Result<serde_json::Value> {
         "phones": st.peers.iter().map(|p| serde_json::json!({ "name": p.name, "public_key": p.public })).collect::<Vec<_>>(),
         "push": st.push,
         "caps": st.caps,
+        "child_phones": st.kids.iter().map(|k| serde_json::json!({ "name": k.peer.name, "public_key": k.peer.public, "child": k.user })).collect::<Vec<_>>(),
     }))
 }
 
@@ -56,7 +69,9 @@ pub struct Relay {
     peers: Vec<Peer>,
     push: std::collections::HashMap<String, String>,
     caps: std::collections::HashMap<String, Hello>,
-    offer: Option<(PairOffer, Instant)>,
+    kids: Vec<Kid>,
+    /// The open pairing code, when it was made, and the child it's for (None: a parent).
+    offer: Option<(PairOffer, Instant, Option<String>)>,
 }
 
 /// How long a QR code stays valid.
@@ -69,28 +84,28 @@ fn b64(b: &[u8]) -> String {
 
 impl Relay {
     pub fn open(url: &str, path: &Path) -> Result<Self> {
-        let (identity, topic, peers, push, caps) = match fs::read_to_string(path) {
+        let (identity, topic, peers, push, caps, kids) = match fs::read_to_string(path) {
             Ok(s) => {
                 let st: State = serde_json::from_str(&s).context("relay.json")?;
                 let key = {
                     use base64::Engine;
                     base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(&st.identity)?
                 };
-                (Identity::from_bytes(key.try_into().map_err(|_| anyhow::anyhow!("bad key"))?), st.topic, st.peers, st.push, st.caps)
+                (Identity::from_bytes(key.try_into().map_err(|_| anyhow::anyhow!("bad key"))?), st.topic, st.peers, st.push, st.caps, st.kids)
             }
             Err(_) => {
                 let id = Identity::generate();
                 let topic = PairOffer::new(&id, url, None).topic;
-                (id, topic, Vec::new(), Default::default(), Default::default())
+                (id, topic, Vec::new(), Default::default(), Default::default(), Vec::new())
             }
         };
-        let r = Self { url: url.trim_end_matches('/').into(), path: path.into(), identity, topic, peers, push, caps, offer: None };
+        let r = Self { url: url.trim_end_matches('/').into(), path: path.into(), identity, topic, peers, push, caps, kids, offer: None };
         r.save()?;
         Ok(r)
     }
 
     fn save(&self) -> Result<()> {
-        let st = State { identity: b64(&self.identity.to_bytes()), topic: self.topic.clone(), peers: self.peers.clone(), push: self.push.clone(), caps: self.caps.clone() };
+        let st = State { identity: b64(&self.identity.to_bytes()), topic: self.topic.clone(), peers: self.peers.clone(), push: self.push.clone(), caps: self.caps.clone(), kids: self.kids.clone() };
         hearth_core::replace_file(&self.path, &serde_json::to_vec_pretty(&st)?)?; // a crash never leaves half a key file
         Ok(())
     }
@@ -102,7 +117,9 @@ impl Relay {
     /// Paired phones: (public key, name). The name is the phone's own choice and gets printed
     /// in a terminal, so control characters (escape sequences) are dropped and it's capped.
     pub fn phones(&self) -> Vec<(String, String)> {
-        self.peers.iter().map(|p| (p.public.clone(), p.name.chars().filter(|c| !c.is_control()).take(40).collect())).collect()
+        let clean = |n: &str| n.chars().filter(|c| !c.is_control()).take(40).collect::<String>();
+        let parents = self.peers.iter().map(|p| (p.public.clone(), clean(&p.name)));
+        parents.chain(self.kids.iter().map(|k| (k.peer.public.clone(), format!("{} ({}'s phone)", clean(&k.peer.name), k.user)))).collect()
     }
 
     /// Forget the one phone whose public key starts with `key`. From then on the PC drops
@@ -110,13 +127,20 @@ impl Relay {
     /// ponytail: the topic stays; rotating it only stops a removed phone posting junk to the
     /// relay, and would need the remaining phones told the new one.
     pub fn unpair(&mut self, key: &str) -> Result<String, String> {
-        let hits: Vec<usize> = (0..self.peers.len()).filter(|&i| self.peers[i].public.starts_with(key)).collect();
-        let [i] = hits[..] else {
-            return Err(match hits.len() {
+        let hits = self.phones().into_iter().filter(|(k, _)| k.starts_with(key)).count();
+        if hits != 1 {
+            return Err(match hits {
                 0 => format!("no paired phone with key {key}"),
-                _ => format!("{key} matches {} phones, give more of the key", hits.len()),
+                _ => format!("{key} matches {hits} phones, give more of the key"),
             });
-        };
+        }
+        if let Some(i) = self.kids.iter().position(|k| k.peer.public.starts_with(key)) {
+            let gone = self.kids.remove(i);
+            self.save().map_err(|e| format!("{e:#}"))?;
+            info!(phone = gone.peer.name, child = gone.user, "child's phone unpaired");
+            return Ok(gone.peer.public);
+        }
+        let i = self.peers.iter().position(|p| p.public.starts_with(key)).expect("counted above");
         let gone = self.peers.remove(i);
         self.push.remove(&gone.public);
         self.caps.remove(&gone.public);
@@ -125,11 +149,12 @@ impl Relay {
         Ok(gone.public)
     }
 
-    /// New one-time pairing code (replaces any earlier one). Returns the QR payload.
-    pub fn start_pairing(&mut self) -> String {
+    /// New one-time pairing code (replaces any earlier one) for a parent's phone, or with
+    /// `child` for that child's phone. Returns the QR payload.
+    pub fn start_pairing(&mut self, child: Option<String>) -> String {
         let offer = PairOffer::new(&self.identity, &self.url, Some(self.topic.clone()));
         let qr = offer.to_qr();
-        self.offer = Some((offer, Instant::now()));
+        self.offer = Some((offer, Instant::now(), child));
         qr
     }
 
@@ -205,12 +230,31 @@ impl Relay {
     /// decrypted body, for messages from paired phones.
     pub fn receive(&mut self, text: &str) -> Option<(String, Body)> {
         if let Ok(req) = serde_json::from_str::<PairRequest>(text) {
-            let Some((offer, at)) = &self.offer else { return None };
+            let Some((offer, at, child)) = &self.offer else { return None };
             if at.elapsed() > OFFER_TTL {
                 self.offer = None;
                 return None;
             }
             match offer.verify(&req) {
+                Ok(mut peer) if child.is_some() => {
+                    let user = child.clone().expect("checked");
+                    info!(phone = peer.name, child = user, "child's phone paired");
+                    self.offer = None;
+                    self.peers.retain(|p| p.public != peer.public);
+                    self.kids.retain(|k| k.peer.public != peer.public);
+                    // The phone saves its pairing only once the PC answers.
+                    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+                    let hi = Body::Notice { text: format!("Paired as {user}'s phone.") };
+                    match Channel::new(&self.identity, &mut peer).and_then(|mut c| c.seal(hi, now)) {
+                        Ok(env) => {
+                            self.kids.push(Kid { peer, user });
+                            let _ = self.save();
+                            publish(&self.url, &self.topic, env);
+                        }
+                        Err(e) => warn!(%e, "seal failed"),
+                    }
+                    return None;
+                }
                 Ok(peer) => {
                     info!(phone = peer.name, "phone paired");
                     let from = peer.public.clone();
@@ -228,6 +272,25 @@ impl Relay {
         let me = b64(&self.identity.public());
         if from == me {
             return None; // our own message echoed by the topic
+        }
+        if let Some(k) = self.kids.iter_mut().find(|k| k.peer.public == from) {
+            let res = Channel::new(&self.identity, &mut k.peer).and_then(|mut c| c.open(text));
+            let user = k.user.clone();
+            if res.is_ok() {
+                let _ = self.save();
+            }
+            return match res {
+                // Its own usage only, under the child it was paired for.
+                Ok(Body::DeviceUsage { day, apps, .. }) => Some((from, Body::DeviceUsage { user, day, apps })),
+                Ok(_) => {
+                    warn!(child = user, "child's phone sent something other than its usage: ignored");
+                    None
+                }
+                Err(e) => {
+                    warn!(%e, "message from child's phone rejected");
+                    None
+                }
+            };
         }
         let peer = self.peers.iter_mut().find(|p| p.public == from)?;
         let res = Channel::new(&self.identity, peer).and_then(|mut c| c.open(text));
@@ -262,6 +325,10 @@ impl Relay {
             }
             Ok(Body::Unknown) => {
                 info!(phone = from.get(..8).unwrap_or(""), "message type from a newer app ignored");
+                None
+            }
+            Ok(Body::DeviceUsage { .. }) => {
+                warn!(phone = from.get(..8).unwrap_or(""), "usage report from a parent's phone ignored");
                 None
             }
             Ok(b) => Some((from, b)),
@@ -347,6 +414,37 @@ fn publish(url: &str, topic: &str, body: String) {
 
 #[cfg(test)]
 mod tests {
+    use hearth_core::{AppUse, Body, Channel, Identity, PairOffer, PairRequest};
+
+    /// A child's phone can only report its own usage, under the child it was paired for,
+    /// and nothing for parents is ever sealed for it.
+    #[test]
+    fn child_phone_only_reports_usage() {
+        let dir = std::env::temp_dir().join(format!("hearth-relay-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut r = super::Relay::open("http://127.0.0.1:9", &dir.join("relay.json")).unwrap();
+        let offer = PairOffer::from_qr(&r.start_pairing(Some("mia".into()))).unwrap();
+        let kid = Identity::generate();
+        let (req, mut pc) = PairRequest::new(&kid, &offer, "Mia's Fairphone").unwrap();
+        assert!(r.receive(&serde_json::to_string(&req).unwrap()).is_none(), "not greeted like a parent");
+        assert_eq!((r.paired(), r.kids.len()), (0, 1));
+        assert!(r.phones()[0].1.ends_with("(mia's phone)"));
+        let sent_before = r.kids[0].peer.sent;
+        r.broadcast(Body::Notice { text: "for parents".into() });
+        assert_eq!(r.kids[0].peer.sent, sent_before, "parents' broadcasts never reach it");
+
+        let mut seal = |b: Body, n: u64| Channel::new(&kid, &mut pc).unwrap().seal(b, n).unwrap();
+        assert!(r.receive(&seal(Body::Grant { user: "mia".into(), minutes: 60 }, 100)).is_none(), "no parent commands");
+        let usage = Body::DeviceUsage { user: "bob".into(), day: "2026-12-19".into(), apps: vec![AppUse { app: "YouTube".into(), seconds: 60 }] };
+        match r.receive(&seal(usage, 101)) {
+            Some((_, Body::DeviceUsage { user, .. })) => assert_eq!(user, "mia", "the PC decides whose usage it is"),
+            other => panic!("usage not accepted: {other:?}"),
+        }
+        let key = r.kids[0].peer.public.clone();
+        r.unpair(&key[..8]).unwrap();
+        assert!(r.kids.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
     #[test]
     fn push_endpoints() {
         assert!(super::push_endpoint_ok("https://ntfy.sh/upAbC123?up=1"));

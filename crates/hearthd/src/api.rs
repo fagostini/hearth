@@ -13,7 +13,8 @@ pub type Shared = Arc<Mutex<HashMap<u32, (i64, String, String)>>>;
 
 /// Requests the main loop answers (it owns the children and the relay).
 pub enum Event {
-    Pair(oneshot::Sender<Result<String, String>>),
+    /// A pairing code for a parent's phone, or with `child` for that child's phone.
+    Pair { child: Option<String>, reply: oneshot::Sender<Result<String, String>> },
     Phones(oneshot::Sender<Vec<(String, String)>>),
     Unpair { key: String, reply: oneshot::Sender<Result<String, String>> },
     Ask { uid: u32, minutes: u32, reason: String, reply: oneshot::Sender<String> },
@@ -249,7 +250,21 @@ impl Api {
     ) -> fdo::Result<String> {
         root_only(&hdr, conn).await?;
         let (reply, rx) = oneshot::channel();
-        self.tx.send(Event::Pair(reply)).map_err(|_| fdo::Error::Failed("daemon busy".into()))?;
+        self.tx.send(Event::Pair { child: None, reply }).map_err(|_| fdo::Error::Failed("daemon busy".into()))?;
+        rx.await.map_err(|_| fdo::Error::Failed("no answer".into()))?.map_err(fdo::Error::Failed)
+    }
+
+    /// New one-time pairing code for `user`'s own phone (Hearth Kid), which may only report
+    /// its usage. Root only.
+    async fn start_child_pairing(
+        &self,
+        user: String,
+        #[zbus(header)] hdr: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+    ) -> fdo::Result<String> {
+        root_only(&hdr, conn).await?;
+        let (reply, rx) = oneshot::channel();
+        self.tx.send(Event::Pair { child: Some(user), reply }).map_err(|_| fdo::Error::Failed("daemon busy".into()))?;
         rx.await.map_err(|_| fdo::Error::Failed("no answer".into()))?.map_err(fdo::Error::Failed)
     }
 }

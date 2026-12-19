@@ -1,23 +1,48 @@
-# Hearth Kid: Phase 7 spike
+# Hearth Kid
 
-A throwaway app that answers the plan's go/no-go question before the kid phone agent and the
-school route are built: **on the phones families use (Android 16, GrapheneOS), does
-background location work without Google Play services, and does usage access?**
+The child's phone (Phase 7). It pairs with the family PC as one child's phone and reports time
+per app every 30 minutes; the parent sees it in the Hearth app's week view as "YouTube (phone)".
+It can't change anything on the PC and receives nothing meant for parents.
 
-It uses framework APIs only (no dependencies, no Play services).
+Kotlin with framework APIs only (no dependencies, no Google Play services). The crypto and relay
+client are the Rust core in `rust/` (hearth-core over JNI), built by `build-rust.sh`, which
+Gradle runs before every build.
 
 ## Build
+
+Needs the Android NDK and `rustup target add aarch64-linux-android x86_64-linux-android`.
 
 ```bash
 ./gradlew assembleDebug
 ```
 
-The APK is `app/build/outputs/apk/debug/app-debug.apk` (debug-signed; `org.hearth.kid.spike`,
-installs next to the parent app).
+The APK is `app/build/outputs/apk/debug/app-debug.apk` (`org.hearth.kid`, debug-signed).
+
+## Set up a child's phone
+
+1. On the PC: `sudo hearthd pair --child mia` (works once, for 10 minutes).
+2. Scan the QR with the phone's camera and copy the text (or add `--text` and type it).
+3. In Hearth Kid: **Allow usage access**, **No battery limits**, paste the code, **Pair with the
+   family PC**. The first report goes at once, then every 30 minutes when online.
+4. `sudo hearthd phones` lists it as "… (mia's phone)"; `sudo hearthd unpair <key>` removes it.
+
+Counted: apps with a launcher icon, by name, from midnight. Not counted: the home screen,
+Hearth Kid itself, background services. The phone's time doesn't count against the PC's daily
+limit (shared time across devices is a later feature).
+
+Not yet: limits and bedtime on the phone; the school route (waits for the spike below).
+
+# Location spike (in the same app: **Location test**)
+
+A test that answers the plan's go/no-go question before the kid phone agent and the
+school route are built: **on the phones families use (Android 16, GrapheneOS), does
+background location work without Google Play services, and does usage access?**
+
+It uses framework APIs only (no dependencies, no Play services).
 
 ## Test (about two days per phone)
 
-1. Install, open, press **1** to **4** in order and allow each (location "all the time" is
+1. Install, open **Location test**, press **1** to **4** in order and allow each (location "all the time" is
    a separate page on Android 11+; usage access and battery are settings pages).
 2. At home, press **Start test here**: it sets a 150 m circle around the phone and a job
    that asks for a location every 15 minutes.
