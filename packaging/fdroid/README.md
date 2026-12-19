@@ -8,7 +8,7 @@ the store listing (title, descriptions, icon, screenshots, changelogs) lives in 
 
 1. **Releases.** Each release adds a Builds entry (tag `vX.Y.Z`, next `versionCode`), updates
    `CurrentVersion`/`CurrentVersionCode`, and adds `changelogs/<versionCode>.txt` (max 500
-   characters). The recipe has entries for 0.2.0 (code 5) through 0.2.3 (code 8).
+   characters). The recipe has entries for 0.2.0 (code 5) through 0.3.0 (code 9).
 2. **Local build: done (19 Dec 2026).** fdroidserver 2.4.6, `fdroid lint` clean (with
    fdroiddata's `config/categories.yml`; "Digital Wellbeing" is valid),
    `fdroid build -v -l org.hearth.hearth` succeeded from tag `v0.2.3` on GitHub (code 8) in about

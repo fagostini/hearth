@@ -1,7 +1,7 @@
 # Maintainer: Federico Agostini <fedagoplay@proton.me>
 pkgbase=hearth
 pkgname=(hearth hearth-learning hearth-network hearth-tutor)
-pkgver=0.2.3
+pkgver=0.3.0
 pkgrel=1
 pkgdesc="Parental controls for Linux family PCs, with a parent app for your phone"
 arch=('x86_64' 'aarch64')
