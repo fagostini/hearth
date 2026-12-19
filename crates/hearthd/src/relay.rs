@@ -37,6 +37,22 @@ struct Kid {
     peer: Peer,
     /// The child this phone belongs to.
     user: String,
+    /// When it last reported (unix seconds); 0 = not since this field existed.
+    #[serde(default)]
+    seen: u64,
+    /// The parents were told it went quiet; cleared by its next report.
+    #[serde(default)]
+    quiet: bool,
+}
+
+/// A child's phone reports every 30 minutes when online; this long without one, the parents
+/// hear about it (it's off, offline, or Hearth Kid was removed).
+/// ponytail: fixed; a phone switched off every night alerts every morning. Per-child setting
+/// if that annoys.
+pub const QUIET_AFTER: u64 = 6 * 3600;
+
+pub fn unix_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs()
 }
 
 /// What a phone's Hello said.
@@ -200,6 +216,23 @@ impl Relay {
         }
     }
 
+    /// Children whose phone has just gone quiet for QUIET_AFTER: each told once per silence.
+    pub fn quiet_kids(&mut self, now: u64) -> Vec<String> {
+        let mut out = vec![];
+        for k in &mut self.kids {
+            if k.seen == 0 {
+                k.seen = now; // paired before this was tracked: count from now
+            } else if !k.quiet && now.saturating_sub(k.seen) >= QUIET_AFTER {
+                k.quiet = true;
+                out.push(k.user.clone());
+            }
+        }
+        if !out.is_empty() {
+            self.save_or_warn();
+        }
+        out
+    }
+
     /// The children's phones paired for `user`.
     pub fn kids_of(&self, user: &str) -> Vec<String> {
         self.kids.iter().filter(|k| k.user == user).map(|k| k.peer.public.clone()).collect()
@@ -265,7 +298,7 @@ impl Relay {
                     let hi = Body::Notice { text: format!("Paired as {user}'s phone.") };
                     match Channel::new(&self.identity, &mut peer).and_then(|mut c| c.seal(hi, now)) {
                         Ok(env) => {
-                            self.kids.push(Kid { peer, user });
+                            self.kids.push(Kid { peer, user, seen: unix_now(), quiet: false });
                             let _ = self.save();
                             publish(&self.url, &self.topic, env);
                         }
@@ -295,6 +328,7 @@ impl Relay {
             let res = Channel::new(&self.identity, &mut k.peer).and_then(|mut c| c.open(text));
             let user = k.user.clone();
             if res.is_ok() {
+                (k.seen, k.quiet) = (unix_now(), false);
                 let _ = self.save();
             }
             return match res {
@@ -458,6 +492,18 @@ mod tests {
             Some((_, Body::DeviceUsage { user, .. })) => assert_eq!(user, "mia", "the PC decides whose usage it is"),
             other => panic!("usage not accepted: {other:?}"),
         }
+        // Quiet: told once after QUIET_AFTER without a report, again only after it reported.
+        let seen = r.kids[0].seen;
+        assert!(r.quiet_kids(seen + super::QUIET_AFTER - 1).is_empty());
+        assert_eq!(r.quiet_kids(seen + super::QUIET_AFTER), vec!["mia".to_string()]);
+        assert!(r.quiet_kids(seen + 2 * super::QUIET_AFTER).is_empty(), "once per silence");
+        r.kids[0].seen = 0;
+        assert!(r.quiet_kids(seen).is_empty(), "unknown last report counts from now");
+        assert_eq!(r.kids[0].seen, seen);
+        let usage = Body::DeviceUsage { user: String::new(), day: "2026-12-19".into(), apps: vec![], rules: String::new(), limits_off: false };
+        r.receive(&seal(usage, 102)).unwrap();
+        assert!(!r.kids[0].quiet, "a report clears it");
+
         let key = r.kids[0].peer.public.clone();
         r.unpair(&key[..8]).unwrap();
         assert!(r.kids.is_empty());

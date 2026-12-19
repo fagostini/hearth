@@ -3,8 +3,8 @@
 // content) and sends the child to the home screen when that app's time is up, it's blocked, or
 // it's outside the allowed hours. The phone, messages and Hearth Kid always stay usable.
 // ponytail: no device-owner lock-down; a child can turn the service off in Settings. Then a
-// report goes at once and the parents get an alert. Uninstalling Hearth Kid only shows as
-// reports stopping.
+// report goes at once and the parents get an alert. Uninstalling Hearth Kid shows as reports
+// stopping, which the PC alerts about after 6 hours.
 package org.hearth.kid
 
 import android.accessibilityservice.AccessibilityService

@@ -50,8 +50,9 @@ Hearth Kid itself, background services. The phone's time doesn't count against t
 limit (shared time across devices is a later feature).
 
 If app limits are switched off in Accessibility, Hearth Kid reports at once and the parents get
-an alert (once, and again if they go back on and off). Uninstalling Hearth Kid only shows as
-its reports stopping.
+an alert (once, and again if they go back on and off). If the phone sends no report for 6
+hours (switched off, offline, or Hearth Kid removed), the parents get an alert too, once per
+silence; a phone switched off every night will alert every morning.
 
 Not yet: the school route
 (waits for the spike below).

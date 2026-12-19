@@ -239,7 +239,8 @@ pub enum Body {
     Module { id: String, v: u16, payload: serde_json::Value },
     /// PC -> phone (protocol 5): a child seems to be getting around the rules. The phone
     /// words it from `kind` ("reopen", "elsewhere", "linger", "clock", "pin" with the minutes
-    /// in `app`, "pinfail", "phone_limits": app limits switched off on the child's phone;
+    /// in `app`, "pinfail", "phone_limits": app limits switched off on the child's phone, "phone_quiet": no report from
+    /// it for 6 hours;
     /// others: a generic line) and `app` (a desktop app ID, or empty).
     /// Tamper alerts go out once per kind and app a day; "pin" every time.
     Alert { user: String, kind: String, app: String },
