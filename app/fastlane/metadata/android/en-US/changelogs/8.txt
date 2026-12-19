@@ -1,0 +1,1 @@
+Web filter settings are kept while filtering is off, the app says plainly when the relay's daily message limit is used up, and "offline" no longer flashes when you reopen the app.
