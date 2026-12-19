@@ -1,0 +1,1 @@
+Fixes: the app no longer stops sending after a few resumes, the PC card updates right after a rules change, and Undo times out.
