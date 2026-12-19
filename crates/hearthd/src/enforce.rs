@@ -354,6 +354,14 @@ impl Daemon {
             }
         }
 
+        // A child's phone stopped reporting (off, offline, or Hearth Kid removed).
+        if let Some(r) = self.relay.as_mut() {
+            for user in r.quiet_kids(crate::relay::unix_now()) {
+                warn!(child = user, "child's phone stopped reporting");
+                alerts.push(hearth_core::Body::Alert { user, kind: "phone_quiet".into(), app: String::new() });
+            }
+        }
+
         // Teen mode: the phone sees totals only, no tamper alerts.
         alerts.retain(|a| !matches!(a, hearth_core::Body::Alert { user, .. } if teens.contains(user)));
         if let Some(r) = self.relay.as_mut() {

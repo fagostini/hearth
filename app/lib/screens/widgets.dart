@@ -273,6 +273,7 @@ String alertText(Alert a) {
     'unlocks' => '$name keeps unlocking the PC after time ran out (the apps stay paused).',
     'pin' => 'The parent PIN was used on the PC to give $name ${a.app} more minutes.',
     'pinfail' => 'Someone typed a wrong parent PIN 5 times on $name\'s account. It\'s blocked for 15 minutes.',
+    'phone_quiet' => '$name\'s phone hasn\'t reported for 6 hours. It may be off or offline, or Hearth Kid was removed.',
     'phone_limits' => 'App limits were switched off on $name\'s phone (Hearth Kid in Accessibility settings).',
     _ => 'Something unusual happened on $name\'s account.',
   };
