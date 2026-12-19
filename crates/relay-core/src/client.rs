@@ -207,9 +207,10 @@ pub fn poll<B: DeserializeOwned>(path: &Path, key: Option<&StateKey>) -> Result<
 
 /// Receive messages from the PC until `on_message` returns false. Reconnects with
 /// backoff and resumes from the last message id. `on_link` hears the connection
-/// state: `None` when connected, `Some(reason)` when not. Messages that fail to open
-/// (tampered, replayed) are dropped.
-pub fn listen<B: DeserializeOwned>(path: &Path, key: Option<&StateKey>, mut on_message: impl FnMut(B) -> bool, mut on_link: impl FnMut(Option<String>)) -> Result<()> {
+/// state: `None` when connected, `Some(reason)` when not. Either callback returns false
+/// to stop: a quiet or unreachable relay may never deliver a message to stop on.
+/// Messages that fail to open (tampered, replayed) are dropped.
+pub fn listen<B: DeserializeOwned>(path: &Path, key: Option<&StateKey>, mut on_message: impl FnMut(B) -> bool, mut on_link: impl FnMut(Option<String>) -> bool) -> Result<()> {
     let (relay, topic) = {
         let (st, _) = load(path, key)?;
         (st.relay, st.topic)
@@ -225,7 +226,9 @@ pub fn listen<B: DeserializeOwned>(path: &Path, key: Option<&StateKey>, mut on_m
         match req.timeout_recv_body(Some(Duration::from_secs(5 * 60))).build().call() {
             Ok(resp) => {
                 backoff = 1;
-                on_link(None);
+                if !on_link(None) {
+                    return Ok(());
+                }
                 for line in std::io::BufReader::new(resp.into_body().into_reader()).lines() {
                     let Ok(line) = line else { break };
                     let Some((id, body)) = take(path, key, &line)? else { continue };
@@ -237,7 +240,11 @@ pub fn listen<B: DeserializeOwned>(path: &Path, key: Option<&StateKey>, mut on_m
                     }
                 }
             }
-            Err(e) => on_link(Some(format!("relay: {e}"))),
+            Err(e) => {
+                if !on_link(Some(format!("relay: {e}"))) {
+                    return Ok(());
+                }
+            }
         }
         std::thread::sleep(Duration::from_secs(backoff));
         backoff = (backoff * 2).min(60);

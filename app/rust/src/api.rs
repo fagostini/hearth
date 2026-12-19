@@ -278,9 +278,16 @@ pub fn forget_cache(state_path: String) {
     let _ = std::fs::remove_file(cache_path(&state_path));
 }
 
+/// Runs on a thread of its own, not the bridge's small worker pool: it blocks for as long
+/// as the stream is open, and one per PC on every resume would starve every other call.
 pub fn listen(state_path: String, state_key: Vec<u8>, sink: StreamSink<Msg>) -> anyhow::Result<()> {
-    let sink = &sink;
     let k = key(&state_key)?;
+    std::thread::spawn(move || listen_on(state_path, k, sink));
+    Ok(())
+}
+
+fn listen_on(state_path: String, k: client::StateKey, sink: StreamSink<Msg>) -> anyhow::Result<()> {
+    let sink = &sink;
     client::listen(
         Path::new(&state_path),
         Some(&k),
@@ -291,11 +298,13 @@ pub fn listen(state_path: String, state_key: Vec<u8>, sink: StreamSink<Msg>) -> 
                 None => true,
             }
         },
+        // Dart cancels on every resume: stop here too, or this loop retries forever.
         |link| {
-            let _ = sink.add(match link {
+            sink.add(match link {
                 None => Msg::Online,
                 Some(text) => Msg::Problem { text },
-            });
+            })
+            .is_ok()
         },
     )
 }

@@ -161,6 +161,8 @@ impl Daemon {
                     Ok(()) => {
                         info!(user = rules.user, "rules changed from the phone");
                         apply_web(children, &self.web_path).await;
+                        // New hours or minutes can lock or free a child: the next tick sends that.
+                        self.enf.announce = true;
                     }
                     Err(e) => {
                         warn!(user = rules.user, %e, "rules from the phone refused");

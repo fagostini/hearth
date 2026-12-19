@@ -46,6 +46,7 @@ fn main() -> anyhow::Result<()> {
                     if let Some(e) = link {
                         println!("relay problem: {e}");
                     }
+                    true
                 },
             )?;
         }

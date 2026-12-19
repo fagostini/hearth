@@ -590,6 +590,9 @@ class _RulesScreenState extends State<RulesScreen> {
       ..showSnackBar(
         SnackBar(
           content: Text(message),
+          // Flutter keeps a snackbar with an action until dismissed; Undo must time out,
+          // since it restores the whole rule set and would undo later edits too.
+          persist: false,
           action: SnackBarAction(label: 'Undo', onPressed: undo),
         ),
       );
