@@ -8,7 +8,7 @@ repository.workspace = true
 description = "Hearth parental controls: shared message types; crypto and relay client from relay-core"
 
 [dependencies]
-relay-core = { version = "0.2.1", path = "../relay-core" }
+relay-core = { version = "0.2.2", path = "../relay-core" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 

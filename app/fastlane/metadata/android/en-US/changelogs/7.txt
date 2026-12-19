@@ -1,0 +1,1 @@
+Fixes: replies from the PC are no longer lost after reopening the app, and one PC that can't be reached no longer holds up the others.
