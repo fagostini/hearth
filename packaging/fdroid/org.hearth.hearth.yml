@@ -1,5 +1,5 @@
 # Draft for fdroiddata (metadata/org.hearth.hearth.yml). Builds with fdroidserver 2.4.6 (local
-# build, Dec 2026); see README.md in this folder for what's left before the merge request.
+# build of v0.2.3, 19 Dec 2026); see README.md in this folder for what's left before the merge request.
 Categories:
   - Digital Wellbeing
 License: GPL-3.0-only
