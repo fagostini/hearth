@@ -63,6 +63,8 @@ pub struct Rules {
     pub teen: bool,
     /// "YYYY-MM": teen mode switches itself on from that month; "" = none.
     pub teen_from: String,
+    /// The web rule from before filtering was switched off (the PC keeps it), to restore.
+    pub web_off: Option<WebRule>,
 }
 
 pub struct AppRule {
@@ -108,13 +110,8 @@ impl From<hearth_core::Rules> for Rules {
             school_window: r.school_window,
             weekend_window: r.weekend_window,
             apps: r.apps.into_iter().map(|a| AppRule { app: a.app, minutes: a.minutes }).collect(),
-            web: r.web.map(|w| WebRule {
-                safesearch: w.safesearch,
-                block: w.block,
-                categories: w.categories.unwrap_or_default(),
-                allow_only: w.allow_only.unwrap_or(false),
-                allow: w.allow.unwrap_or_default(),
-            }),
+            web: r.web.map(WebRule::from),
+            web_off: r.web_off.map(WebRule::from),
             allowed: r.allowed.unwrap_or_default(),
             apps_only: r.apps_only.unwrap_or(false),
             games: r.games.unwrap_or_default().into_iter().map(|g| Game { id: g.id, name: g.name }).collect(),
@@ -145,6 +142,19 @@ impl From<Rules> for hearth_core::Rules {
             games: None, // the PC's list, not sent back
             teen: Some(r.teen),
             teen_from: Some(r.teen_from),
+            web_off: None, // the PC's copy, not sent back
+        }
+    }
+}
+
+impl From<hearth_core::WebRule> for WebRule {
+    fn from(w: hearth_core::WebRule) -> Self {
+        Self {
+            safesearch: w.safesearch,
+            block: w.block,
+            categories: w.categories.unwrap_or_default(),
+            allow_only: w.allow_only.unwrap_or(false),
+            allow: w.allow.unwrap_or_default(),
         }
     }
 }

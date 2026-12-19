@@ -235,6 +235,7 @@ String pairingError(String code, Object e) {
   if ('$e'.contains('no answer from the PC')) {
     return 'The PC didn\'t answer. Check it is on, show a new code and try again.';
   }
+  if ('$e'.contains('daily message limit')) return 'The relay\'s daily message limit is used up. Try again tomorrow, or use your own relay.';
   if ('$e'.contains('relay')) return 'Can\'t reach the relay. Check the phone is online and try again.';
   return 'That code didn\'t work. Show a new code on the PC and try again.';
 }

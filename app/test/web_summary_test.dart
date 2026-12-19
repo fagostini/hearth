@@ -16,6 +16,7 @@ rust.Rules _r(String user, rust.WebRule? web) => rust.Rules(
   games: const [],
   teen: false,
   teenFrom: '',
+  webOff: null,
 );
 
 void main() {

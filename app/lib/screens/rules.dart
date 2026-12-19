@@ -35,6 +35,7 @@ rust.Rules _copy(
   games: r.games,
   teen: teen ?? r.teen,
   teenFrom: teenFrom ?? r.teenFrom,
+  webOff: r.webOff,
 );
 
 /// Ready-made lists the PC's resolver downloads (hearth_core::CATEGORIES), in words.
@@ -72,6 +73,7 @@ final _demoRules = [
     games: [],
     teen: false,
     teenFrom: '',
+    webOff: null,
   ),
   rust.Rules(
     user: 'Leo',
@@ -86,6 +88,7 @@ final _demoRules = [
     games: [],
     teen: false,
     teenFrom: '',
+    webOff: null,
   ),
 ];
 
@@ -328,14 +331,15 @@ class _RulesScreenState extends State<RulesScreen> {
             contentPadding: EdgeInsets.zero,
             value: r.web != null,
             onChanged: (on) {
-              // Off sends no web rule to the PC; keep the list here so turning it back on
-              // doesn't lose every blocked site. ponytail: in memory only (lost on app restart).
+              // Off sends no web rule; the PC keeps the old one (webOff) so turning it back on
+              // restores every blocked site. _lastWeb covers PCs older than 0.2.3.
               if (!on) {
                 if (r.web != null) _lastWeb[r.user] = r.web!;
                 return _edit(h, _copy(r, web: () => null));
               }
               final back =
                   _lastWeb.remove(r.user) ??
+                  r.webOff ??
                   rust.WebRule(
                     safesearch: true,
                     block: const [],

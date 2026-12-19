@@ -102,7 +102,9 @@ class TodayScreen extends StatelessWidget {
             decoration: BoxDecoration(color: const Color(0xFFFBE9E0), borderRadius: BorderRadius.circular(16)),
             child: Text(
               // The raw error is in the Family PC sheet; here, plain words.
-              'Can\'t reach Hearth\'s relay right now. Retrying…',
+              h!.problem!.contains('daily message limit')
+                  ? 'The relay\'s daily message limit is used up (ntfy.sh counts every device on your internet together). It resets within a day.'
+                  : 'Can\'t reach Hearth\'s relay right now. Retrying…',
               style: body(13, color: const Color(0xFFA33F14)),
             ),
           ),

@@ -223,6 +223,7 @@ class Hub extends ChangeNotifier {
 
   void start() {
     _started = DateTime.now();
+    Timer(_grace, notifyListeners); // show "offline" if the PC still hasn't answered
     // Redraw once a minute even when the PC is silent: the clock and "Last update" move on.
     _tick ??= Timer.periodic(const Duration(minutes: 1), (_) => notifyListeners());
     debugPrint('hearth: listening');
@@ -297,8 +298,15 @@ class Hub extends ChangeNotifier {
   DateTime _statusAt = DateTime.fromMillisecondsSinceEpoch(0);
 
   /// When the PC last reported, if that's more than a few minutes ago (else null: fresh).
-  DateTime? get staleSince =>
-      live && DateTime.now().difference(_statusAt) > const Duration(minutes: 3) ? _statusAt : null;
+  /// Not in the first seconds after (re)starting: the PC's answer is still on its way, and
+  /// "offline" would flash on every reopen.
+  DateTime? get staleSince {
+    final now = DateTime.now();
+    if (!live || now.difference(_statusAt) <= const Duration(minutes: 3)) return null;
+    return now.difference(_started) < _grace ? null : _statusAt;
+  }
+
+  static const _grace = Duration(seconds: 15);
 
   Future<rust.Msg?> openPush(List<int> content) =>
       rust.openPush(statePath: statePath, stateKey: stateKey, payload: Uint8List.fromList(content));
