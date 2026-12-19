@@ -123,6 +123,7 @@ impl ChildRule {
             games: None,
             teen: None,
             teen_from: None,
+            web_off: None,
         })
     }
 }

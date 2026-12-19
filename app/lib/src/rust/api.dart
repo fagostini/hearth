@@ -9,8 +9,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'api.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `cache_path`, `key`, `remember`, `to_msg`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `from`, `from`
+// These functions are ignored because they are not marked as `pub`: `cache_path`, `key`, `listen_on`, `remember`, `to_msg`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `from`, `from`, `from`
 
 bool isPaired({required String statePath, required List<int> stateKey}) =>
     RustLib.instance.api.crateApiIsPaired(
@@ -152,6 +152,8 @@ Future<Cached> cached({
 Future<void> forgetCache({required String statePath}) =>
     RustLib.instance.api.crateApiForgetCache(statePath: statePath);
 
+/// Runs on a thread of its own, not the bridge's small worker pool: it blocks for as long
+/// as the stream is open, and one per PC on every resume would starve every other call.
 Stream<Msg> listen({required String statePath, required List<int> stateKey}) =>
     RustLib.instance.api.crateApiListen(
       statePath: statePath,
@@ -494,6 +496,9 @@ class Rules {
   /// "YYYY-MM": teen mode switches itself on from that month; "" = none.
   final String teenFrom;
 
+  /// The web rule from before filtering was switched off (the PC keeps it), to restore.
+  final WebRule? webOff;
+
   const Rules({
     required this.user,
     required this.schoolMinutes,
@@ -507,6 +512,7 @@ class Rules {
     required this.games,
     required this.teen,
     required this.teenFrom,
+    this.webOff,
   });
 
   @override
@@ -522,7 +528,8 @@ class Rules {
       appsOnly.hashCode ^
       games.hashCode ^
       teen.hashCode ^
-      teenFrom.hashCode;
+      teenFrom.hashCode ^
+      webOff.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -540,7 +547,8 @@ class Rules {
           appsOnly == other.appsOnly &&
           games == other.games &&
           teen == other.teen &&
-          teenFrom == other.teenFrom;
+          teenFrom == other.teenFrom &&
+          webOff == other.webOff;
 }
 
 class WebRule {

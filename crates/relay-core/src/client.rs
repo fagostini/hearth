@@ -112,7 +112,7 @@ pub fn pair(path: &Path, key: Option<&StateKey>, qr: &str, phone_name: &str) -> 
     let (req, mut pc) = PairRequest::new(&me, &offer, phone_name)?;
     let url = format!("{}/{}", offer.relay, offer.topic);
     let since = now().saturating_sub(5); // a little slack for clock skew with the relay
-    post(&url, serde_json::to_string(&req)?).context("can't reach the relay")?;
+    post(&url, serde_json::to_string(&req)?).map_err(relay_err)?;
     let deadline = std::time::Instant::now() + PAIR_WAIT;
     let last = loop {
         if let Some(id) = first_answer(&url, since, &me, &mut pc)? {
@@ -133,7 +133,7 @@ fn first_answer(url: &str, since: u64, me: &Identity, pc: &mut Peer) -> Result<O
         .timeout_global(Some(Duration::from_secs(15)))
         .build()
         .call()
-        .context("can't reach the relay")?;
+        .map_err(relay_err)?;
     let mine = B64.encode(me.public());
     for line in std::io::BufReader::new(resp.into_body().into_reader()).lines() {
         let Ok(v) = serde_json::from_str::<serde_json::Value>(&line?) else { continue };
@@ -144,6 +144,17 @@ fn first_answer(url: &str, since: u64, me: &Identity, pc: &mut Peer) -> Result<O
         }
     }
     Ok(None)
+}
+
+/// A relay error in words. ntfy.sh answers 429 once the day's message quota is used up, and
+/// counts every device on one internet connection together, so say so instead of "can't reach".
+fn relay_err(e: ureq::Error) -> anyhow::Error {
+    match e {
+        ureq::Error::StatusCode(429) => anyhow::anyhow!(
+            "the relay's daily message limit is reached (ntfy.sh counts every device on your internet connection together); it resets within a day, or use your own relay"
+        ),
+        e => anyhow::Error::new(e).context("can't reach the relay"),
+    }
 }
 
 /// Post to the relay with a deadline: an unreachable relay must fail, not hang while
@@ -184,7 +195,7 @@ pub fn send<B: Serialize>(path: &Path, key: Option<&StateKey>, body: B) -> Resul
     drop(_g);
     let sent = post(&url, env);
     down(Some(sent.is_err()));
-    sent.context("can't reach the relay")?;
+    sent.map_err(relay_err)?;
     Ok(())
 }
 
@@ -230,7 +241,7 @@ pub fn poll<B: DeserializeOwned>(path: &Path, key: Option<&StateKey>) -> Result<
     let (st, _) = load(path, key)?;
     let since = st.since.as_deref().unwrap_or("12h");
     let url = format!("{}/{}/json?poll=1&since={since}", st.relay, st.topic);
-    let resp = ureq::get(&url).config().timeout_global(Some(Duration::from_secs(30))).build().call().context("can't reach the relay")?;
+    let resp = ureq::get(&url).config().timeout_global(Some(Duration::from_secs(30))).build().call().map_err(relay_err)?;
     let mut out = Vec::new();
     for line in std::io::BufReader::new(resp.into_body().into_reader()).lines() {
         if let Some((_, Some(body))) = take(path, key, &line?, &|| true)? {
@@ -289,7 +300,7 @@ pub fn listen<B: DeserializeOwned>(path: &Path, key: Option<&StateKey>, mut on_m
                 }
             }
             Err(e) => {
-                if !on_link(Some(format!("relay: {e}"))) {
+                if !on_link(Some(format!("{:#}", relay_err(e)))) {
                     return Ok(());
                 }
             }
@@ -302,6 +313,12 @@ pub fn listen<B: DeserializeOwned>(path: &Path, key: Option<&StateKey>, mut on_m
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn daily_limit_said_plainly() {
+        assert!(format!("{:#}", relay_err(ureq::Error::StatusCode(429))).contains("daily message limit"));
+        assert!(format!("{:#}", relay_err(ureq::Error::StatusCode(502))).starts_with("can't reach the relay"));
+    }
 
     #[test]
     fn state_file_encryption() {

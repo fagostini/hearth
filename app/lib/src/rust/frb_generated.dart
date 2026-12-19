@@ -1129,8 +1129,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Rules dco_decode_rules(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 12)
-      throw Exception('unexpected arr length: expect 12 but see ${arr.length}');
+    if (arr.length != 13)
+      throw Exception('unexpected arr length: expect 13 but see ${arr.length}');
     return Rules(
       user: dco_decode_String(arr[0]),
       schoolMinutes: dco_decode_u_32(arr[1]),
@@ -1144,6 +1144,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       games: dco_decode_list_game(arr[9]),
       teen: dco_decode_bool(arr[10]),
       teenFrom: dco_decode_String(arr[11]),
+      webOff: dco_decode_opt_box_autoadd_web_rule(arr[12]),
     );
   }
 
@@ -1581,6 +1582,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_games = sse_decode_list_game(deserializer);
     var var_teen = sse_decode_bool(deserializer);
     var var_teenFrom = sse_decode_String(deserializer);
+    var var_webOff = sse_decode_opt_box_autoadd_web_rule(deserializer);
     return Rules(
       user: var_user,
       schoolMinutes: var_schoolMinutes,
@@ -1594,6 +1596,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       games: var_games,
       teen: var_teen,
       teenFrom: var_teenFrom,
+      webOff: var_webOff,
     );
   }
 
@@ -1995,6 +1998,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_list_game(self.games, serializer);
     sse_encode_bool(self.teen, serializer);
     sse_encode_String(self.teenFrom, serializer);
+    sse_encode_opt_box_autoadd_web_rule(self.webOff, serializer);
   }
 
   @protected

@@ -79,6 +79,11 @@ pub struct Rules {
     /// this, so a parent can switch it off again). "" = none. None: older phone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub teen_from: Option<String>,
+    /// PC -> phone: the web rule as it was when filtering was switched off, so switching it
+    /// back on brings back the blocked sites and lists, from any phone. The PC fills this in
+    /// itself (see `keep_unknown`); what a phone sends is ignored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web_off: Option<WebRule>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
@@ -102,6 +107,13 @@ impl Rules {
             w.allow_only = w.allow_only.or(o.and_then(|o| o.allow_only));
             w.allow = w.allow.take().or_else(|| o.and_then(|o| o.allow.clone()));
         }
+        // Filtering on: nothing to keep. Switched off now: keep what was on. Still off: keep
+        // what was kept.
+        self.web_off = match (&self.web, &old.web) {
+            (Some(_), _) => None,
+            (None, Some(w)) => Some(w.clone()),
+            (None, None) => old.web_off.clone(),
+        };
     }
 }
 
@@ -171,6 +183,8 @@ pub struct ChildHistory {
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(tag = "type", rename_all = "snake_case")]
+// ponytail: a few hundred bytes per message, sent a few times a minute; Box if that changes.
+#[allow(clippy::large_enum_variant)]
 pub enum Body {
     /// PC -> phone: current state of every child.
     Status { children: Vec<ChildStatus> },
@@ -256,6 +270,7 @@ mod tests {
             games: Some(vec![Game { id: "steam:570".into(), name: "Dota 2".into() }]),
             teen: Some(true),
             teen_from: Some("2027-09".into()),
+            web_off: None,
         };
         let wire = Channel::new(&phone, &mut phone_peer).unwrap().seal(Body::SetRules { rules: rules.clone() }, 1).unwrap();
         assert_eq!(Channel::new(&pc, &mut pc_peer).unwrap().open::<Body>(&wire).unwrap(), Body::SetRules { rules });
@@ -283,6 +298,20 @@ mod tests {
         let w = from_old.web.unwrap();
         assert_eq!((w.allow_only, w.allow.as_deref()), (Some(true), Some(&["pbskids.org".to_string()][..])));
         assert!(w.safesearch, "what the older phone did send stays");
+    }
+
+    #[test]
+    fn web_rule_kept_while_filtering_is_off() {
+        let on = Rules { user: "mia".into(), web: Some(WebRule { block: vec!["example.com".into()], categories: Some(vec!["adult".into()]), ..Default::default() }), ..Default::default() };
+        let mut off = Rules { web: None, ..on.clone() };
+        off.keep_unknown(&on);
+        assert_eq!(off.web_off, on.web, "switched off: the PC keeps the old rule");
+        let mut again = Rules { teen: Some(true), web_off: None, ..off.clone() };
+        again.keep_unknown(&off);
+        assert_eq!(again.web_off, on.web, "another change while off keeps it");
+        let mut back = Rules { web: again.web_off.clone(), ..again.clone() };
+        back.keep_unknown(&again);
+        assert_eq!((back.web, back.web_off), (on.web, None), "back on: restored, nothing kept");
     }
 
     #[test]
