@@ -15,7 +15,8 @@ RuntimeDirectory=hearth
 RuntimeDirectoryMode=0755
 RuntimeDirectoryPreserve=yes
 ProtectSystem=strict
-ProtectHome=yes
+# Read-only, not hidden: the phone's game picker reads each child's Steam library.
+ProtectHome=read-only
 PrivateTmp=yes
 
 [Install]
