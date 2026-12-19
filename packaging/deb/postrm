@@ -8,6 +8,12 @@ if [ "$1" = remove ] || [ "$1" = purge ]; then
         /etc/opt/edge/policies/managed/hearth.json
     [ ! -f /etc/firefox/policies/policies.json.hearth-backup ] || \
         mv /etc/firefox/policies/policies.json.hearth-backup /etc/firefox/policies/policies.json || true
+    # Where authselect manages nsswitch.conf, setup selected custom/hearth instead: back to
+    # the profile and features it was copied from.
+    if [ -f /etc/authselect/custom/hearth/hearth-from ]; then
+        authselect select $(cat /etc/authselect/custom/hearth/hearth-from) --force >/dev/null 2>&1 || true
+        rm -rf /etc/authselect/custom/hearth
+    fi
     # nsswitch.conf as it was before setup took `resolve` out of its hosts line.
     [ ! -f /etc/nsswitch.conf.hearth-backup ] || \
         mv /etc/nsswitch.conf.hearth-backup /etc/nsswitch.conf || true

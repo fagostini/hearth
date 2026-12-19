@@ -63,11 +63,28 @@ pub async fn list(conn: &Connection, mgr: &ManagerProxy<'_>, uids: &[u32]) -> zb
             let desktop = s.desktop().await.unwrap_or_default().to_ascii_lowercase();
             zbus::Result::Ok(Some((flags, desktop, s.leader().await?, s.scope().await?)))
         };
-        if let Ok(Some(((active, locked, idle), desktop, leader, scope))) = read.await {
+        if let Ok(Some(((active, locked, idle), mut desktop, leader, scope))) = read.await {
+            if desktop.is_empty() {
+                desktop = scope_desktop(uid, &scope).unwrap_or_default();
+            }
             out.push(Info { id, uid, active, locked, idle, desktop, leader, scope });
         }
     }
     Ok(out)
+}
+
+/// The desktop of a session logind has none for (GDM's automatic login doesn't pass it on):
+/// XDG_SESSION_DESKTOP of the oldest process in its scope that has it. That one was started
+/// by the display manager before any of the user's own code ran.
+fn scope_desktop(uid: u32, scope: &str) -> Option<String> {
+    let procs = std::fs::read_to_string(format!("/sys/fs/cgroup/user.slice/user-{uid}.slice/{scope}/cgroup.procs")).ok()?;
+    let mut pids: Vec<u32> = procs.lines().filter_map(|l| l.parse().ok()).collect();
+    pids.sort_unstable(); // ponytail: lowest PID as oldest; wraps only after millions of processes
+    pids.into_iter().find_map(|pid| desktop_var(&std::fs::read(format!("/proc/{pid}/environ")).ok()?))
+}
+
+fn desktop_var(environ: &[u8]) -> Option<String> {
+    environ.split(|&b| b == 0).find_map(|kv| kv.strip_prefix(b"XDG_SESSION_DESKTOP=")).filter(|v| !v.is_empty()).map(|v| String::from_utf8_lossy(v).to_ascii_lowercase())
 }
 
 /// Lingering (`loginctl enable-linger`, which a user may turn on for themself) keeps the
@@ -98,4 +115,14 @@ pub fn end_gracefully(s: &Info) -> bool {
         }
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn desktop_from_environ() {
+        assert_eq!(super::desktop_var(b"HOME=/home/mia\0XDG_SESSION_DESKTOP=ubuntu-xorg\0LANG=C\0").as_deref(), Some("ubuntu-xorg"));
+        assert_eq!(super::desktop_var(b"XDG_SESSION_DESKTOP=\0"), None);
+        assert_eq!(super::desktop_var(b"XDG_CURRENT_DESKTOP=GNOME\0"), None);
+    }
 }

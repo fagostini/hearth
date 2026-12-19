@@ -263,7 +263,8 @@ async fn malcontent_limits(uid: u32) -> bool {
 /// With `resolve` in nsswitch's hosts line, programs ask systemd-resolved over D-Bus
 /// instead of DNS, and the query leaves as systemd-resolve, not as the child, so the
 /// per-child redirect never sees it. Without it they use DNS through resolv.conf.
-/// ponytail: on Fedora authselect may write the line back; hearthd could check at start.
+/// Where authselect manages the file (Fedora), editing it isn't enough: an authselect update
+/// writes `resolve` back. There setup switches to a copy of the current profile without it.
 fn fix_nss_resolve() -> anyhow::Result<()> {
     let Ok(text) = fs::read_to_string(NSSWITCH) else { return Ok(()) };
     let Some(fixed) = without_nss_resolve(&text) else { return Ok(()) };
@@ -271,6 +272,11 @@ fn fix_nss_resolve() -> anyhow::Result<()> {
     println!("would let children get around web filtering. Hearth can switch it to plain DNS");
     println!("(still through systemd-resolved, so nothing else changes).");
     if yes("Change it? (a backup is kept)", true)? {
+        if let Some(current) = authselect_current() {
+            authselect_without_resolve(&current)?;
+            println!("Changed through authselect: profile custom/hearth, a copy of {current}.");
+            return Ok(());
+        }
         fs::copy(NSSWITCH, format!("{NSSWITCH}.hearth-backup"))?;
         fs::write(NSSWITCH, fixed)?;
         println!("Changed. Backup: {NSSWITCH}.hearth-backup");
@@ -315,6 +321,71 @@ fn with_firefox_doh_off(existing: Option<&str>) -> anyhow::Result<String> {
     anyhow::ensure!(v.is_object() && v.get("policies").is_none_or(|p| p.is_object()), "unexpected Firefox policies.json layout");
     v["policies"]["DNSOverHTTPS"] = serde_json::json!({ "Enabled": false, "Locked": true });
     Ok(serde_json::to_string_pretty(&v)? + "\n")
+}
+
+/// authselect's current profile and features ("local with-silent-lastlog"), if it manages
+/// this system's nsswitch.conf.
+fn authselect_current() -> Option<String> {
+    let out = std::process::Command::new("authselect").args(["current", "-r"]).output().ok()?;
+    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (out.status.success() && !s.is_empty()).then_some(s)
+}
+
+const AUTHSELECT_PROFILE: &str = "/etc/authselect/custom/hearth";
+
+/// Select custom/hearth: `current`'s profile with `resolve` out of its hosts line, same
+/// features. `hearth-from` keeps `current` so uninstalling can select it again.
+fn authselect_without_resolve(current: &str) -> anyhow::Result<()> {
+    let run = |args: &[&str]| -> anyhow::Result<()> {
+        let st = std::process::Command::new("authselect").args(args).status().context("authselect")?;
+        anyhow::ensure!(st.success(), "authselect {} failed", args.join(" "));
+        Ok(())
+    };
+    let mut words = current.split_whitespace();
+    let base = words.next().context("no authselect profile")?;
+    let _ = fs::remove_dir_all(AUTHSELECT_PROFILE); // a half-done earlier run
+    run(&["create-profile", "hearth", "-b", base, "--symlink-pam", "--symlink-dconf"])?;
+    let file = format!("{AUTHSELECT_PROFILE}/nsswitch.conf");
+    if let Some(fixed) = template_without_resolve(&fs::read_to_string(&file)?) {
+        fs::write(&file, fixed)?;
+    }
+    fs::write(format!("{AUTHSELECT_PROFILE}/hearth-from"), format!("{current}\n"))?;
+    let mut args = vec!["select", "custom/hearth"];
+    args.extend(words);
+    args.push("--force");
+    run(&args)
+}
+
+/// An authselect nsswitch template without the `resolve` module (and its `[...]` action) on
+/// its hosts line. Not split on spaces: the line has `{if "feature":...}` blocks.
+fn template_without_resolve(text: &str) -> Option<String> {
+    let mut changed = false;
+    let out: Vec<String> = text
+        .lines()
+        .map(|l| {
+            if !l.starts_with("hosts:") {
+                return l.to_string();
+            }
+            let mut line = l.to_string();
+            while let Some(i) = line.match_indices("resolve").map(|(i, _)| i).find(|&i| {
+                let before = line[..i].chars().last();
+                let after = line[i + 7..].chars().next();
+                matches!(before, Some(' ' | '}')) && matches!(after, None | Some(' '))
+            }) {
+                let mut end = i + 7;
+                if line[end..].starts_with(" [") {
+                    end += line[end..].find(']').map_or(0, |j| j + 1);
+                }
+                if line[end..].starts_with(' ') {
+                    end += 1;
+                }
+                line.replace_range(i..end, "");
+                changed = true;
+            }
+            line
+        })
+        .collect();
+    changed.then(|| out.join("\n") + "\n")
 }
 
 /// The file without `resolve` (and its `[...]` action) on the hosts line, with `dns`
@@ -441,6 +512,14 @@ mod tests {
         assert!(fixed.starts_with("passwd: files\n"));
         assert_eq!(without_nss_resolve("hosts: files resolve\n").unwrap(), "hosts:      files dns\n");
         assert!(without_nss_resolve("hosts: files mdns4_minimal [NOTFOUND=return] dns\n").is_none()); // Ubuntu
+
+        // authselect's template (Fedora 41 "local"), {if} blocks kept whole.
+        let t = "passwd: files\nhosts:      files myhostname {if \"with-mdns4\":mdns4_minimal [NOTFOUND=return] }resolve [!UNAVAIL=return] dns\n";
+        assert_eq!(
+            template_without_resolve(t).unwrap(),
+            "passwd: files\nhosts:      files myhostname {if \"with-mdns4\":mdns4_minimal [NOTFOUND=return] }dns\n"
+        );
+        assert!(template_without_resolve("hosts: files dns resolver_x\n").is_none());
     }
 
     #[test]

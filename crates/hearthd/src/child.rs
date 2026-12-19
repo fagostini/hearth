@@ -270,8 +270,12 @@ pub fn my_day(c: &Child, left_s: i64, weekday: usize) -> String {
     });
     if c.parent_lock {
         out.push("Your parent locked the PC for today.".into());
-    } else if c.only_allowed {
+    } else if c.only_allowed && c.over_hours {
+        out.push("Outside your allowed hours: only your always-allowed apps work now.".into());
+    } else if c.only_allowed && left_s == 0 {
         out.push("Time's up: only your always-allowed apps work now.".into());
+    } else if c.only_allowed {
+        out.push("Only your allowed apps can be used now.".into());
     } else if c.over_hours {
         out.push("Outside your allowed hours.".into());
     }
@@ -367,8 +371,17 @@ mod tests {
         c.parent_lock = true;
         assert!(super::my_day(&c, -1, 1).starts_with("No daily limit · 40 min used today\nYour parent locked the PC for today."));
 
-        // Teen mode: their own goal, no app list (the agent looks for the "Teen mode" start).
+        // Only allowed apps: "time's up" only when it is.
         c.parent_lock = false;
+        c.only_allowed = true;
+        assert!(super::my_day(&c, 80 * 60, 1).contains("\nOnly your allowed apps can be used now."));
+        assert!(super::my_day(&c, 0, 1).contains("\nTime's up: only your always-allowed apps work now."));
+        c.over_hours = true;
+        assert!(super::my_day(&c, 0, 1).contains("\nOutside your allowed hours: only your always-allowed"));
+        c.only_allowed = false;
+        c.over_hours = false;
+
+        // Teen mode: their own goal, no app list (the agent looks for the "Teen mode" start).
         c.rules.teen = Some(true);
         c.days[0].minutes = 120;
         let teen = super::my_day(&c, -1, 0);

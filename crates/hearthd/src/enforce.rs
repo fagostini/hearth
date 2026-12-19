@@ -235,7 +235,7 @@ impl Daemon {
                 let keep: HashSet<apps::Target> =
                     running.iter().filter(|(a, _)| only_allowed && allowed.contains(a)).flat_map(|(_, t)| t.iter().cloned()).collect();
                 for (app, targets) in running {
-                    if only_allowed && !allowed.contains(&app) {
+                    if only_allowed && !allowed.contains(&app) && !apps::desktop_part(&app) {
                         let targets = targets.into_iter().filter(|t| !keep.contains(t)).collect();
                         if close(&mut st.closing, now, &c.user, &app, targets, "not always-allowed")
                             && reopened(c.closes.entry(app.clone()).or_default(), now)
