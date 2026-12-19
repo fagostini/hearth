@@ -166,7 +166,16 @@ async fn main() -> anyhow::Result<()> {
         // Unprivileged resolver service: reads only the web rules hearthd hands over, never
         // the config, so a bad or unreadable hearthd.toml can't take DNS away from children.
         Some("dns") => return dns::run(PathBuf::from(env::var("HEARTH_WEB").unwrap_or("/run/hearth/web.json".into()))).await,
-        _ => {}
+        None => {}
+        // `--help` or a typo must not start a second daemon next to the real one.
+        Some(other) => {
+            let usage = "usage: sudo hearthd setup [--kid-pc] | pair [--text] | phones | unpair <key> | grant <child> <minutes> | lock <child> | unlock <child> | pin [--remove] | export | browser-policies";
+            if matches!(other, "-h" | "--help" | "help") {
+                println!("{usage}");
+                return Ok(());
+            }
+            anyhow::bail!("unknown command {other:?}\n{usage}");
+        }
     }
     let config_path = env::var("HEARTH_CONFIG").unwrap_or("/etc/hearth/hearthd.toml".into());
     let db_path = PathBuf::from(env::var("HEARTH_DB").unwrap_or("/var/lib/hearth/hearth.db".into()));
