@@ -116,7 +116,7 @@ pub async fn run(kid_pc: bool) -> anyhow::Result<()> {
     if yes("Pair the parent's phone now? (install the Hearth app first)", true)? {
         // The daemon needs a moment to start and reach the relay.
         for i in 0.. {
-            match crate::show_pairing_code(false).await {
+            match crate::show_pairing_code(false, None).await {
                 Ok(()) => break,
                 Err(_) if i < 10 => tokio::time::sleep(std::time::Duration::from_secs(1)).await,
                 Err(e) => {

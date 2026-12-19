@@ -99,16 +99,22 @@ async fn manage_phones(unpair: Option<String>) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn show_pairing_code(text: bool) -> anyhow::Result<()> {
+async fn show_pairing_code(text: bool, child: Option<String>) -> anyhow::Result<()> {
     let conn = zbus::Connection::system().await?;
-    let reply = conn
-        .call_method(Some("org.hearth.Daemon1"), "/org/hearth/Daemon1", Some("org.hearth.Daemon1"), "StartPairing", &())
-        .await?;
+    let d = (Some("org.hearth.Daemon1"), "/org/hearth/Daemon1", Some("org.hearth.Daemon1"));
+    let reply = match &child {
+        None => conn.call_method(d.0, d.1, d.2, "StartPairing", &()).await?,
+        Some(u) => conn.call_method(d.0, d.1, d.2, "StartChildPairing", &(u.as_str(),)).await?,
+    };
     let payload: String = reply.body().deserialize()?;
     let qr = qrcode::QrCode::new(payload.as_bytes())?;
     println!("{}", qr.render::<qrcode::render::unicode::Dense1x2>().quiet_zone(true).build());
-    println!("Scan with the Hearth app on your phone (Pair, on the first screen). The code works once, for 10 minutes.");
-    println!("No camera? Run: sudo hearthd pair --text, and type the code in the app.");
+    match &child {
+        None => println!("Scan with the Hearth app on your phone (Pair, on the first screen). The code works once, for 10 minutes."),
+        // ponytail: Hearth Kid has no scanner (no dependencies); a camera app copies the text.
+        Some(u) => println!("For {u}'s phone: scan with the phone's camera, copy the text, and paste it into Hearth Kid. The code works once, for 10 minutes."),
+    }
+    println!("No camera? Add --text to print the code, and type it in.");
     if text {
         println!("{payload}");
     }
@@ -120,7 +126,11 @@ async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt().without_time().init(); // journald adds timestamps
     match env::args().nth(1).as_deref() {
         // `sudo hearthd pair`: ask the running daemon for a one-time code, show it as QR.
-        Some("pair") => return show_pairing_code(env::args().any(|a| a == "--text")).await,
+        Some("pair") => {
+            let args: Vec<String> = env::args().collect();
+            let child = args.iter().position(|a| a == "--child").map(|i| args.get(i + 1).cloned().ok_or_else(|| anyhow::anyhow!("usage: sudo hearthd pair --child <child>")));
+            return show_pairing_code(args.iter().any(|a| a == "--text"), child.transpose()?).await;
+        }
         Some("setup") => return setup::run(env::args().any(|a| a == "--kid-pc")).await,
         // For PCs set up before setup offered it.
         Some("browser-policies") => return setup::browser_policies(),
@@ -169,7 +179,7 @@ async fn main() -> anyhow::Result<()> {
         None => {}
         // `--help` or a typo must not start a second daemon next to the real one.
         Some(other) => {
-            let usage = "usage: sudo hearthd setup [--kid-pc] | pair [--text] | phones | unpair <key> | grant <child> <minutes> | lock <child> | unlock <child> | pin [--remove] | export | browser-policies";
+            let usage = "usage: sudo hearthd setup [--kid-pc] | pair [--child <child>] [--text] | phones | unpair <key> | grant <child> <minutes> | lock <child> | unlock <child> | pin [--remove] | export | browser-policies";
             if matches!(other, "-h" | "--help" | "help") {
                 println!("{usage}");
                 return Ok(());

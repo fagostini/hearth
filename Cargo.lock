@@ -881,6 +881,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "hearth_kid"
+version = "0.2.3"
+dependencies = [
+ "anyhow",
+ "hearth-core",
+ "jni",
+ "serde_json",
+]
+
+[[package]]
 name = "hearthd"
 version = "0.2.3"
 dependencies = [

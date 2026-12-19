@@ -62,7 +62,7 @@ fun fix(ctx: Context, done: (Location?, String) -> Unit) {
     }
 }
 
-class MainActivity : Activity() {
+class SpikeActivity : Activity() {
     private lateinit var out: TextView
 
     override fun onCreate(state: Bundle?) {

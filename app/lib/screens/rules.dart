@@ -629,13 +629,20 @@ class _RulesScreenState extends State<RulesScreen> {
     );
   }
 
-  /// Steam games from the PC's list (and "All games"); anything else by its desktop app ID.
+  /// Steam games from the PC's list (and "All games"), apps the child's phone has reported
+  /// this week (`phone:<name>`, limited on the phone by Hearth Kid); anything else by its
+  /// desktop app ID.
   /// ponytail: typed desktop app ID; a list of the PC's installed apps would be friendlier.
   Future<void> _addApp(Hub? h, rust.Rules r) async {
     final taken = {...r.apps.map((a) => a.app), ...r.allowed};
+    final phone = [
+      for (final a in h?.history[r.user]?.apps ?? const <rust.AppUse>[])
+        if (a.app.startsWith('phone:')) (a.app, appName(a.app)),
+    ];
     final games = [
       if (r.games.isNotEmpty) ('games', 'All games together'),
       for (final g in r.games) (g.id, g.name),
+      ...phone,
     ].where((g) => !taken.contains(g.$1)).toList();
     String? id;
     if (games.isNotEmpty) {
@@ -647,7 +654,7 @@ class _RulesScreenState extends State<RulesScreen> {
             children: [
               for (final g in games)
                 ListTile(
-                  leading: const Icon(Icons.sports_esports_outlined),
+                  leading: Icon(g.$1.startsWith('phone:') ? Icons.phone_android : Icons.sports_esports_outlined),
                   title: Text(g.$2),
                   onTap: () => Navigator.of(ctx).pop(g.$1),
                 ),

@@ -1,23 +1,72 @@
-# Hearth Kid: Phase 7 spike
+# Hearth Kid
 
-A throwaway app that answers the plan's go/no-go question before the kid phone agent and the
-school route are built: **on the phones families use (Android 16, GrapheneOS), does
-background location work without Google Play services, and does usage access?**
+The child's phone (Phase 7). It pairs with the family PC as one child's phone, reports time per
+app every 30 minutes (the parent sees it in the Hearth app's week view as "YouTube (phone)"), and
+enforces that child's phone rules: app limits and allowed hours. It can't change anything on the
+PC and receives nothing meant for parents.
 
-It uses framework APIs only (no dependencies, no Play services).
+Kotlin with framework APIs only (no dependencies, no Google Play services). The crypto and relay
+client are the Rust core in `rust/` (hearth-core over JNI), built by `build-rust.sh`, which
+Gradle runs before every build.
 
 ## Build
+
+Needs the Android NDK and `rustup target add aarch64-linux-android x86_64-linux-android`.
 
 ```bash
 ./gradlew assembleDebug
 ```
 
-The APK is `app/build/outputs/apk/debug/app-debug.apk` (debug-signed; `org.hearth.kid.spike`,
-installs next to the parent app).
+The APK is `app/build/outputs/apk/debug/app-debug.apk` (`org.hearth.kid`, debug-signed).
+
+## Set up a child's phone
+
+1. On the PC: `sudo hearthd pair --child mia` (works once, for 10 minutes).
+2. Scan the QR with the phone's camera and share the text to Hearth Kid (or copy and paste it;
+   `--text` prints it to type).
+3. In Hearth Kid: **Allow usage access**, **Turn on app limits** (Hearth Kid in Accessibility),
+   **No battery limits**, then **Pair with the family PC**. The first report goes at once, then
+   every 30 minutes when online.
+4. `sudo hearthd phones` lists it as "… (mia's phone)"; `sudo hearthd unpair <key>` removes it.
+
+## Rules on the phone
+
+Set in the parent app, Rules, for that child:
+- **App limits:** "+ Add an app" offers the apps the phone has reported ("YouTube (phone)").
+  Minutes a day, or blocked.
+- **Allowed hours:** the child's allowed hours apply on the phone too. Outside them only the
+  child's always-allowed phone apps work.
+- **Teen mode:** nothing is blocked on the phone.
+
+When an app's time is up, it's blocked, or it's outside the allowed hours, Hearth Kid sends the
+child to the home screen with a short message: when the app opens, and every minute while it
+stays open. The phone, messages, the home screen and Hearth Kid always work.
+
+The PC sends the phone's rules when they change, and again whenever a report shows the phone
+has an older version (a change it missed while offline), so they're at most 30 minutes late.
+
+Counted: apps with a launcher icon, by name, from midnight. Not counted: the home screen,
+Hearth Kid itself, background services. The phone's time doesn't count against the PC's daily
+limit (shared time across devices is a later feature).
+
+If app limits are switched off in Accessibility, Hearth Kid reports at once and the parents get
+an alert (once, and again if they go back on and off). Uninstalling Hearth Kid only shows as
+its reports stopping.
+
+Not yet: the school route
+(waits for the spike below).
+
+# Location spike (in the same app: **Location test**)
+
+A test that answers the plan's go/no-go question before the kid phone agent and the
+school route are built: **on the phones families use (Android 16, GrapheneOS), does
+background location work without Google Play services, and does usage access?**
+
+It uses framework APIs only (no dependencies, no Play services).
 
 ## Test (about two days per phone)
 
-1. Install, open, press **1** to **4** in order and allow each (location "all the time" is
+1. Install, open **Location test**, press **1** to **4** in order and allow each (location "all the time" is
    a separate page on Android 11+; usage access and battery are settings pages).
 2. At home, press **Start test here**: it sets a 150 m circle around the phone and a job
    that asks for a location every 15 minutes.

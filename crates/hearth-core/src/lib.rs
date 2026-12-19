@@ -172,6 +172,22 @@ pub struct AppUse {
     pub seconds: i64,
 }
 
+/// What a child's phone enforces. App names are as the phone reports them ("YouTube"); in the
+/// child's Rules they're the "phone:<name>" entries of `apps` and `allowed`.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+pub struct KidRules {
+    /// Changes whenever anything below does.
+    pub version: String,
+    /// Daily minutes per app; 0 = blocked.
+    pub apps: Vec<AppRule>,
+    /// Apps that stay usable outside the allowed hours.
+    pub allowed: Vec<String>,
+    /// Allowed hours per weekday, Monday first: "HH:MM-HH:MM", or None = any time.
+    pub hours: Vec<Option<String>>,
+    /// Teen mode: nothing is blocked.
+    pub teen: bool,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 pub struct ChildHistory {
     pub user: String,
@@ -223,13 +239,31 @@ pub enum Body {
     Module { id: String, v: u16, payload: serde_json::Value },
     /// PC -> phone (protocol 5): a child seems to be getting around the rules. The phone
     /// words it from `kind` ("reopen", "elsewhere", "linger", "clock", "pin" with the minutes
-    /// in `app`, "pinfail"; others: a generic line) and `app` (a desktop app ID, or empty).
+    /// in `app`, "pinfail", "phone_limits": app limits switched off on the child's phone;
+    /// others: a generic line) and `app` (a desktop app ID, or empty).
     /// Tamper alerts go out once per kind and app a day; "pin" every time.
     Alert { user: String, kind: String, app: String },
     /// Phone -> PC (protocol 3): lock a child for the rest of today (`on`), or lift that lock.
     Lock { user: String, on: bool },
     /// Phone -> PC (protocol 3): extra time for a child today, without a request.
     Grant { user: String, minutes: u32 },
+    /// Child's phone (Hearth Kid) -> PC: time per app on that phone for `day` ("YYYY-MM-DD"),
+    /// the totals so far. Only a device paired with `hearthd pair --child` may send it; the PC
+    /// sets `user` from the pairing, whatever the phone wrote. Never sent to parents' phones.
+    /// `rules`: the `version` of the KidRules the phone has ("" = none); the PC sends newer ones.
+    DeviceUsage {
+        user: String,
+        day: String,
+        apps: Vec<AppUse>,
+        #[serde(default)]
+        rules: String,
+        /// Hearth Kid's app limits are switched off on the phone (Accessibility).
+        #[serde(default)]
+        limits_off: bool,
+    },
+    /// PC -> child's phone: the rules that apply on that phone. Sent when its `version`
+    /// differs from what the phone's last report said it has. Never sent to parents' phones.
+    KidRules { rules: KidRules },
     /// A variant this build doesn't know (sent by a newer peer). Ignore it.
     #[serde(other)]
     Unknown,

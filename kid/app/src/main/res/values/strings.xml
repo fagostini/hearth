@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="limits_description">Hearth Kid uses this to see which app is open, so it can close apps whose time is up or that aren\'t allowed at this hour, as set by your parent. It reads nothing on the screen.</string>
+</resources>

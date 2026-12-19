@@ -235,6 +235,8 @@ class ChildSwitch extends StatelessWidget {
 /// "org.kde.konsole" -> "Konsole", "firefox_firefox" -> "Firefox".
 String appName(String id) {
   if (id == 'games') return 'All games';
+  // Time on the child's own phone (Hearth Kid), reported by app name.
+  if (id.startsWith('phone:')) return '${id.substring(6)} (phone)';
   if (id.startsWith('steam:')) {
     final g = hub?.rules.values.expand((r) => r.games).where((g) => g.id == id).firstOrNull;
     return g?.name ?? 'Steam game ${id.substring(6)}';
@@ -271,6 +273,7 @@ String alertText(Alert a) {
     'unlocks' => '$name keeps unlocking the PC after time ran out (the apps stay paused).',
     'pin' => 'The parent PIN was used on the PC to give $name ${a.app} more minutes.',
     'pinfail' => 'Someone typed a wrong parent PIN 5 times on $name\'s account. It\'s blocked for 15 minutes.',
+    'phone_limits' => 'App limits were switched off on $name\'s phone (Hearth Kid in Accessibility settings).',
     _ => 'Something unusual happened on $name\'s account.',
   };
 }
