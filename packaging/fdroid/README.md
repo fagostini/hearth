@@ -6,16 +6,20 @@ the store listing (title, descriptions, icon, screenshots, changelogs) lives in 
 
 ## Before opening the merge request
 
-1. **Release 0.2.0 first.** The recipe builds tag `v0.2.0` with `versionCode` 5: bump
-   `app/pubspec.yaml` to `version: 0.2.0+5`, tag, push. Add `changelogs/<versionCode>.txt`
-   (max 500 characters) for every later release.
-2. **Local build: done (17 Dec 2026).** fdroidserver 2.4.6, `fdroid lint` clean,
-   `fdroid build -v -l org.hearth.hearth` succeeded from commit e507f88 (as 0.1.3 / code 4): the
-   scanner found nothing, the unsigned APK is 67 MB. Both srclibs exist in fdroiddata
-   (`flutter`, `rustup`). Not covered: the `sudo:` block (only runs in the buildserver VM);
-   it installs a C toolchain, which Rust needs to link its build scripts.
-   To repeat it outside the buildserver: `Repo: file:///…` for a local checkout, and clone the
-   source into `build/org.hearth.hearth` first (2.4.6 reads the commit date before cloning).
+1. **Releases.** Each release adds a Builds entry (tag `vX.Y.Z`, next `versionCode`), updates
+   `CurrentVersion`/`CurrentVersionCode`, and adds `changelogs/<versionCode>.txt` (max 500
+   characters). The recipe has entries for 0.2.0 (code 5) through 0.2.3 (code 8).
+2. **Local build: done (19 Dec 2026).** fdroidserver 2.4.6, `fdroid lint` clean (with
+   fdroiddata's `config/categories.yml`; "Digital Wellbeing" is valid),
+   `fdroid build -v -l org.hearth.hearth` succeeded from tag `v0.2.3` on GitHub (code 8) in about
+   11 minutes. The scanner found no problems: it only deleted what `scandelete` covers in
+   `app/.pub-cache` (Gradle wrappers, wasm files, example binaries, test archives). The unsigned
+   APK is 69 MB with arm64, armv7 and x86_64; Hearth's Rust library is built from source for each.
+   Both srclibs exist in fdroiddata (`flutter`, `rustup`). Not covered: the `sudo:` block (only
+   runs in the buildserver VM); it installs a C toolchain, which Rust needs to link its build
+   scripts. To repeat it outside the buildserver: clone the source into `build/org.hearth.hearth`
+   first (2.4.6 reads the commit date before cloning), and give it its own `HOME` so rustup and
+   Flutter don't touch yours (rustup then prints a harmless "$HOME differs" error).
 3. **The fdroiddata CI on your fork** runs the build in the real buildserver. Things that may
    need adjusting there:
    - cargokit downloads Dart packages for its build tool and compiles the Rust crate with the
