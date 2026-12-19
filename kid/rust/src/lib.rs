@@ -33,14 +33,16 @@ pub extern "system" fn Java_org_hearth_kid_Native_paired<'a>(env: EnvUnowned<'a>
 }
 
 /// Send today's totals: `apps` is JSON, `[{"app": "YouTube", "seconds": 600}, …]`; `rules` is
-/// the version of the rules this phone has ("" = none), so the PC sends newer ones.
+/// the version of the rules this phone has ("" = none), so the PC sends newer ones; `limits`
+/// is "off" when app limits are switched off in Accessibility.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_org_hearth_kid_Native_report<'a>(env: EnvUnowned<'a>, _: JClass<'a>, dir: JString<'a>, day: JString<'a>, apps: JString<'a>, rules: JString<'a>) -> JString<'a> {
+pub extern "system" fn Java_org_hearth_kid_Native_report<'a>(env: EnvUnowned<'a>, _: JClass<'a>, dir: JString<'a>, day: JString<'a>, apps: JString<'a>, rules: JString<'a>, limits: JString<'a>) -> JString<'a> {
     let (dir, day, apps, rules) = (dir.to_string(), day.to_string(), apps.to_string(), rules.to_string());
+    let limits_off = limits.to_string() == "off";
     answer(env, || {
         let apps: Vec<AppUse> = serde_json::from_str(&apps)?;
         // The PC fills in whose phone this is.
-        client::send(&Path::new(&dir).join(FILE), None, Body::DeviceUsage { user: String::new(), day, apps, rules })?;
+        client::send(&Path::new(&dir).join(FILE), None, Body::DeviceUsage { user: String::new(), day, apps, rules, limits_off })?;
         Ok(String::new())
     })
 }

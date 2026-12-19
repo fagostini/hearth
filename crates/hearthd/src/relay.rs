@@ -299,7 +299,7 @@ impl Relay {
             }
             return match res {
                 // Its own usage only, under the child it was paired for.
-                Ok(Body::DeviceUsage { day, apps, rules, .. }) => Some((from, Body::DeviceUsage { user, day, apps, rules })),
+                Ok(Body::DeviceUsage { day, apps, rules, limits_off, .. }) => Some((from, Body::DeviceUsage { user, day, apps, rules, limits_off })),
                 Ok(_) => {
                     warn!(child = user, "child's phone sent something other than its usage: ignored");
                     None
@@ -453,7 +453,7 @@ mod tests {
 
         let mut seal = |b: Body, n: u64| Channel::new(&kid, &mut pc).unwrap().seal(b, n).unwrap();
         assert!(r.receive(&seal(Body::Grant { user: "mia".into(), minutes: 60 }, 100)).is_none(), "no parent commands");
-        let usage = Body::DeviceUsage { user: "bob".into(), day: "2026-12-19".into(), apps: vec![AppUse { app: "YouTube".into(), seconds: 60 }], rules: String::new() };
+        let usage = Body::DeviceUsage { user: "bob".into(), day: "2026-12-19".into(), apps: vec![AppUse { app: "YouTube".into(), seconds: 60 }], rules: String::new(), limits_off: false };
         match r.receive(&seal(usage, 101)) {
             Some((_, Body::DeviceUsage { user, .. })) => assert_eq!(user, "mia", "the PC decides whose usage it is"),
             other => panic!("usage not accepted: {other:?}"),

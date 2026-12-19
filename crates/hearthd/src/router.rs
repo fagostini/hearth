@@ -145,8 +145,8 @@ impl Daemon {
         let Some((from, body)) = r.receive(text) else { return };
         let (children, store) = (&mut self.children, &self.store);
         match body {
-            hearth_core::Body::DeviceUsage { user, day, apps, rules } => {
-                let Some(c) = children.iter().find(|c| c.user == user) else {
+            hearth_core::Body::DeviceUsage { user, day, apps, rules, limits_off } => {
+                let Some(c) = children.iter_mut().find(|c| c.user == user) else {
                     return warn!(child = user, "usage from the phone of someone who isn't a child here");
                 };
                 match device_usage(chrono::Local::now().date_naive(), &day, apps) {
@@ -160,6 +160,10 @@ impl Daemon {
                 let now = crate::child::kid_rules(c);
                 if now.version != rules {
                     r.send_kid(&from, now);
+                }
+                if limits_alert(&mut c.alerted, c.rules.teen == Some(true), limits_off) {
+                    warn!(child = user, "app limits switched off on the child's phone");
+                    r.broadcast_where(hearth_core::Body::Alert { user, kind: "phone_limits".into(), app: String::new() }, |h| h.proto >= 5);
                 }
             }
             hearth_core::Body::GetRules => {
@@ -396,6 +400,17 @@ mod tests {
     }
 }
 
+/// Whether to alert the parents that app limits are off on a child's phone: once, and again
+/// only after they were back on. Teen mode has nothing to enforce there.
+fn limits_alert(alerted: &mut std::collections::HashSet<String>, teen: bool, off: bool) -> bool {
+    const KEY: &str = "phone_limits:";
+    if !off {
+        alerted.remove(KEY);
+        return false;
+    }
+    !teen && alerted.insert(KEY.into())
+}
+
 /// A child's phone's report, checked: today or yesterday only (a late report after
 /// midnight), at most 300 apps, names cleaned and capped, at most a day per app.
 fn device_usage(today: chrono::NaiveDate, day: &str, apps: Vec<hearth_core::AppUse>) -> anyhow::Result<Vec<(String, u64)>> {
@@ -412,6 +427,18 @@ fn device_usage(today: chrono::NaiveDate, day: &str, apps: Vec<hearth_core::AppU
 #[cfg(test)]
 mod device_usage_tests {
     use hearth_core::AppUse;
+
+    #[test]
+    fn phone_limits_alert_once() {
+        let mut a = Default::default();
+        assert!(!super::limits_alert(&mut a, false, false));
+        assert!(super::limits_alert(&mut a, false, true), "switched off: alert");
+        assert!(!super::limits_alert(&mut a, false, true), "still off: no repeat");
+        assert!(!super::limits_alert(&mut a, false, false));
+        assert!(super::limits_alert(&mut a, false, true), "off again after on: alert");
+        let mut t = Default::default();
+        assert!(!super::limits_alert(&mut t, true, true), "teen mode: no alert");
+    }
 
     #[test]
     fn phone_reports_checked() {

@@ -49,7 +49,11 @@ Counted: apps with a launcher icon, by name, from midnight. Not counted: the hom
 Hearth Kid itself, background services. The phone's time doesn't count against the PC's daily
 limit (shared time across devices is a later feature).
 
-Not yet: telling the parent when app limits are switched off in Accessibility; the school route
+If app limits are switched off in Accessibility, Hearth Kid reports at once and the parents get
+an alert (once, and again if they go back on and off). Uninstalling Hearth Kid only shows as
+its reports stopping.
+
+Not yet: the school route
 (waits for the spike below).
 
 # Location spike (in the same app: **Location test**)

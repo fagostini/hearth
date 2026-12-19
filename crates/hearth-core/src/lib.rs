@@ -239,7 +239,8 @@ pub enum Body {
     Module { id: String, v: u16, payload: serde_json::Value },
     /// PC -> phone (protocol 5): a child seems to be getting around the rules. The phone
     /// words it from `kind` ("reopen", "elsewhere", "linger", "clock", "pin" with the minutes
-    /// in `app`, "pinfail"; others: a generic line) and `app` (a desktop app ID, or empty).
+    /// in `app`, "pinfail", "phone_limits": app limits switched off on the child's phone;
+    /// others: a generic line) and `app` (a desktop app ID, or empty).
     /// Tamper alerts go out once per kind and app a day; "pin" every time.
     Alert { user: String, kind: String, app: String },
     /// Phone -> PC (protocol 3): lock a child for the rest of today (`on`), or lift that lock.
@@ -256,6 +257,9 @@ pub enum Body {
         apps: Vec<AppUse>,
         #[serde(default)]
         rules: String,
+        /// Hearth Kid's app limits are switched off on the phone (Accessibility).
+        #[serde(default)]
+        limits_off: bool,
     },
     /// PC -> child's phone: the rules that apply on that phone. Sent when its `version`
     /// differs from what the phone's last report said it has. Never sent to parents' phones.

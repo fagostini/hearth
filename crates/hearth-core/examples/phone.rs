@@ -22,6 +22,8 @@ fn main() -> anyhow::Result<()> {
         Some("listen") => {
             let approve = args.iter().position(|a| a == "--approve").and_then(|i| args.get(i + 1)?.parse::<u32>().ok());
             let decline = args.iter().any(|a| a == "--decline");
+            // Like the app: say which protocol it speaks, so the PC sends it everything.
+            client::send(&path, None, Body::Hello { proto: hearth_core::PROTO, caps: vec![] })?;
             client::listen(
                 &path,
                 None,

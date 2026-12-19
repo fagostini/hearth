@@ -35,7 +35,7 @@ object Native {
     init { System.loadLibrary("hearth_kid") }
     @JvmStatic external fun pair(dir: String, code: String, name: String): String
     @JvmStatic external fun paired(dir: String): String
-    @JvmStatic external fun report(dir: String, day: String, apps: String, rules: String): String
+    @JvmStatic external fun report(dir: String, day: String, apps: String, rules: String, limits: String): String
     /** The newest rules from the PC as JSON ("{…"), "" if none came, else the error. */
     @JvmStatic external fun rules(dir: String): String
 }
@@ -74,7 +74,7 @@ fun fetchRules(ctx: Context): String {
  *  answers an old version with new rules, picked up a few seconds later). */
 fun sendReport(ctx: Context): String {
     fetchRules(ctx)
-    val err = Native.report(ctx.filesDir.path, LocalDate.now().toString(), todayUsage(ctx).toString(), KidRules.load(ctx)?.version ?: "")
+    val err = Native.report(ctx.filesDir.path, LocalDate.now().toString(), todayUsage(ctx).toString(), KidRules.load(ctx)?.version ?: "", if (limitsOn(ctx)) "on" else "off")
     note(ctx, if (err.isEmpty()) "Last report: ${java.time.LocalTime.now().withNano(0)}" else "Last report failed: $err")
     if (err.isEmpty()) {
         Thread.sleep(5_000)
@@ -88,6 +88,14 @@ fun schedule(ctx: Context) {
         .setPeriodic(EVERY_MS)
         .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
         .setPersisted(true)
+        .build()
+    ctx.getSystemService(JobScheduler::class.java).schedule(job)
+}
+
+/** One report as soon as there's a network (app limits were just switched off). */
+fun reportSoon(ctx: Context) {
+    val job = JobInfo.Builder(JOB + 1, ComponentName(ctx, ReportJob::class.java))
+        .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
         .build()
     ctx.getSystemService(JobScheduler::class.java).schedule(job)
 }
