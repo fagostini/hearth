@@ -12,10 +12,19 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::{io::BufRead, path::Path, sync::Mutex, time::Duration};
 
 static LOCK: Mutex<()> = Mutex::new(());
-/// Held across sealing and posting, so this phone's messages reach the relay in counter
-/// order (the PC drops one older than the newest it has seen). Separate from LOCK, so a
-/// slow relay holds up other sends but not the listener.
-static SEND: Mutex<()> = Mutex::new(());
+/// One per state file (PC), held across sealing and posting, so this phone's messages
+/// reach the relay in counter order (the PC drops one older than the newest it has seen).
+/// Per PC: one PC's slow relay must not hold up sends to the others.
+static SEND: Mutex<Vec<(std::path::PathBuf, std::sync::Arc<Mutex<()>>)>> = Mutex::new(Vec::new());
+/// Relays whose last post failed, and when. Sends to them fail at once for a while instead of
+/// each waiting out the timeout: queued sends to a dead relay would tie up the app's worker
+/// threads, and every other PC's sends and listeners with them.
+static DOWN: Mutex<Vec<(String, std::time::Instant)>> = Mutex::new(Vec::new());
+const DOWN_FOR: Duration = Duration::from_secs(30);
+/// The newest listener per state file. An older one (the app restarts its listener on every
+/// resume, and the old thread is still blocked reading) must stop before opening a message:
+/// opening advances the replay counter, so the new listener would drop it as a replay.
+static NEWEST: Mutex<Vec<(std::path::PathBuf, u64)>> = Mutex::new(Vec::new());
 
 #[derive(Serialize, Deserialize)]
 struct State {
@@ -145,14 +154,37 @@ fn post(url: &str, body: String) -> Result<(), ureq::Error> {
 
 /// Encrypt and send one message to the PC.
 pub fn send<B: Serialize>(path: &Path, key: Option<&StateKey>, body: B) -> Result<()> {
-    let _order = SEND.lock().unwrap();
+    let order = {
+        let mut all = SEND.lock().unwrap();
+        match all.iter().find(|(p, _)| p == path) {
+            Some((_, l)) => l.clone(),
+            None => {
+                let l = std::sync::Arc::new(Mutex::new(()));
+                all.push((path.to_path_buf(), l.clone()));
+                l
+            }
+        }
+    };
+    let _order = order.lock().unwrap();
     let _g = LOCK.lock().unwrap();
     let (mut st, me) = load(path, key)?;
+    let relay = st.relay.clone();
+    let down = |set: Option<bool>| {
+        let mut d = DOWN.lock().unwrap();
+        d.retain(|(r, t)| r != &relay || (set.is_none() && t.elapsed() < DOWN_FOR));
+        if set == Some(true) {
+            d.push((relay.clone(), std::time::Instant::now()));
+        }
+        d.iter().any(|(r, _)| r == &relay)
+    };
+    anyhow::ensure!(!down(None), "can't reach the relay (failed moments ago)");
     let env = Channel::new(&me, &mut st.pc)?.seal(body, now())?;
     save(path, &st, key)?; // counter first: a lost send is fine, a reused counter is not
     let url = format!("{}/{}", st.relay, st.topic);
     drop(_g);
-    post(&url, env).context("can't reach the relay")?;
+    let sent = post(&url, env);
+    down(Some(sent.is_err()));
+    sent.context("can't reach the relay")?;
     Ok(())
 }
 
@@ -171,11 +203,14 @@ pub fn open_push<B: DeserializeOwned>(path: &Path, key: Option<&StateKey>, paylo
 
 /// One line of the relay's JSON stream. Returns the message id and, if the message is
 /// from the PC to us and opens (not tampered or replayed), its body. Records the id.
-fn take<B: DeserializeOwned>(path: &Path, key: Option<&StateKey>, line: &str) -> Result<Option<(String, Option<B>)>> {
+fn take<B: DeserializeOwned>(path: &Path, key: Option<&StateKey>, line: &str, live: &dyn Fn() -> bool) -> Result<Option<(String, Option<B>)>> {
     let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { return Ok(None) };
     let (Some("message"), Some(id)) = (v["event"].as_str(), v["id"].as_str()) else { return Ok(None) };
     let text = v["message"].as_str().unwrap_or_default();
     let _g = LOCK.lock().unwrap();
+    if !live() {
+        return Ok(None); // a newer listener has it; checked under LOCK so only one opens it
+    }
     let (mut st, me) = load(path, key)?;
     st.since = Some(id.to_string());
     // The topic is shared by every phone paired with this PC: skip what isn't from the
@@ -198,7 +233,7 @@ pub fn poll<B: DeserializeOwned>(path: &Path, key: Option<&StateKey>) -> Result<
     let resp = ureq::get(&url).config().timeout_global(Some(Duration::from_secs(30))).build().call().context("can't reach the relay")?;
     let mut out = Vec::new();
     for line in std::io::BufReader::new(resp.into_body().into_reader()).lines() {
-        if let Some((_, Some(body))) = take(path, key, &line?)? {
+        if let Some((_, Some(body))) = take(path, key, &line?, &|| true)? {
             out.push(body);
         }
     }
@@ -211,13 +246,23 @@ pub fn poll<B: DeserializeOwned>(path: &Path, key: Option<&StateKey>) -> Result<
 /// to stop: a quiet or unreachable relay may never deliver a message to stop on.
 /// Messages that fail to open (tampered, replayed) are dropped.
 pub fn listen<B: DeserializeOwned>(path: &Path, key: Option<&StateKey>, mut on_message: impl FnMut(B) -> bool, mut on_link: impl FnMut(Option<String>) -> bool) -> Result<()> {
-    let (relay, topic) = {
-        let (st, _) = load(path, key)?;
-        (st.relay, st.topic)
+    let me = {
+        let mut n = NEWEST.lock().unwrap();
+        let g = n.iter().map(|(_, g)| *g).max().unwrap_or(0) + 1;
+        n.retain(|(p, _)| p != path);
+        n.push((path.to_path_buf(), g));
+        g
     };
-    let mut since = load(path, key)?.0.since;
+    let live = || NEWEST.lock().unwrap().iter().any(|(p, g)| p == path && *g == me);
+    let (relay, topic, mut since) = {
+        let (st, _) = load(path, key)?;
+        (st.relay, st.topic, st.since)
+    };
     let mut backoff = 1;
     loop {
+        if !live() {
+            return Ok(());
+        }
         // Never without `since`: replies the PC sends before this connection opens (a fresh
         // pairing asks for everything at once) would be lost. Old ones fail to open and drop.
         let url = format!("{relay}/{topic}/json?since={}", since.as_deref().unwrap_or("12h"));
@@ -231,7 +276,10 @@ pub fn listen<B: DeserializeOwned>(path: &Path, key: Option<&StateKey>, mut on_m
                 }
                 for line in std::io::BufReader::new(resp.into_body().into_reader()).lines() {
                     let Ok(line) = line else { break };
-                    let Some((id, body)) = take(path, key, &line)? else { continue };
+                    if !live() {
+                        return Ok(());
+                    }
+                    let Some((id, body)) = take(path, key, &line, &live)? else { continue };
                     since = Some(id);
                     if let Some(body) = body {
                         if !on_message(body) {
