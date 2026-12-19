@@ -172,6 +172,22 @@ pub struct AppUse {
     pub seconds: i64,
 }
 
+/// What a child's phone enforces. App names are as the phone reports them ("YouTube"); in the
+/// child's Rules they're the "phone:<name>" entries of `apps` and `allowed`.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+pub struct KidRules {
+    /// Changes whenever anything below does.
+    pub version: String,
+    /// Daily minutes per app; 0 = blocked.
+    pub apps: Vec<AppRule>,
+    /// Apps that stay usable outside the allowed hours.
+    pub allowed: Vec<String>,
+    /// Allowed hours per weekday, Monday first: "HH:MM-HH:MM", or None = any time.
+    pub hours: Vec<Option<String>>,
+    /// Teen mode: nothing is blocked.
+    pub teen: bool,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 pub struct ChildHistory {
     pub user: String,
@@ -233,7 +249,17 @@ pub enum Body {
     /// Child's phone (Hearth Kid) -> PC: time per app on that phone for `day` ("YYYY-MM-DD"),
     /// the totals so far. Only a device paired with `hearthd pair --child` may send it; the PC
     /// sets `user` from the pairing, whatever the phone wrote. Never sent to parents' phones.
-    DeviceUsage { user: String, day: String, apps: Vec<AppUse> },
+    /// `rules`: the `version` of the KidRules the phone has ("" = none); the PC sends newer ones.
+    DeviceUsage {
+        user: String,
+        day: String,
+        apps: Vec<AppUse>,
+        #[serde(default)]
+        rules: String,
+    },
+    /// PC -> child's phone: the rules that apply on that phone. Sent when its `version`
+    /// differs from what the phone's last report said it has. Never sent to parents' phones.
+    KidRules { rules: KidRules },
     /// A variant this build doesn't know (sent by a newer peer). Ignore it.
     #[serde(other)]
     Unknown,

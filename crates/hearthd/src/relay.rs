@@ -200,6 +200,24 @@ impl Relay {
         }
     }
 
+    /// The children's phones paired for `user`.
+    pub fn kids_of(&self, user: &str) -> Vec<String> {
+        self.kids.iter().filter(|k| k.user == user).map(|k| k.peer.public.clone()).collect()
+    }
+
+    /// Send to one child's phone. Only KidRules: nothing else is meant for it.
+    pub fn send_kid(&mut self, to: &str, rules: hearth_core::KidRules) {
+        let Some(k) = self.kids.iter_mut().find(|k| k.peer.public == to) else { return };
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+        match Channel::new(&self.identity, &mut k.peer).and_then(|mut c| c.seal(Body::KidRules { rules }, now)) {
+            Ok(env) => {
+                self.save_or_warn();
+                publish(&self.url, &self.topic, env);
+            }
+            Err(e) => warn!(%e, "seal failed"),
+        }
+    }
+
     fn seal_and_send(&mut self, i: usize, body: &Body) {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
         match Channel::new(&self.identity, &mut self.peers[i]).and_then(|mut c| c.seal(body.clone(), now)) {
@@ -281,7 +299,7 @@ impl Relay {
             }
             return match res {
                 // Its own usage only, under the child it was paired for.
-                Ok(Body::DeviceUsage { day, apps, .. }) => Some((from, Body::DeviceUsage { user, day, apps })),
+                Ok(Body::DeviceUsage { day, apps, rules, .. }) => Some((from, Body::DeviceUsage { user, day, apps, rules })),
                 Ok(_) => {
                     warn!(child = user, "child's phone sent something other than its usage: ignored");
                     None
@@ -435,7 +453,7 @@ mod tests {
 
         let mut seal = |b: Body, n: u64| Channel::new(&kid, &mut pc).unwrap().seal(b, n).unwrap();
         assert!(r.receive(&seal(Body::Grant { user: "mia".into(), minutes: 60 }, 100)).is_none(), "no parent commands");
-        let usage = Body::DeviceUsage { user: "bob".into(), day: "2026-12-19".into(), apps: vec![AppUse { app: "YouTube".into(), seconds: 60 }] };
+        let usage = Body::DeviceUsage { user: "bob".into(), day: "2026-12-19".into(), apps: vec![AppUse { app: "YouTube".into(), seconds: 60 }], rules: String::new() };
         match r.receive(&seal(usage, 101)) {
             Some((_, Body::DeviceUsage { user, .. })) => assert_eq!(user, "mia", "the PC decides whose usage it is"),
             other => panic!("usage not accepted: {other:?}"),

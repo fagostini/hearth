@@ -32,14 +32,30 @@ pub extern "system" fn Java_org_hearth_kid_Native_paired<'a>(env: EnvUnowned<'a>
     answer(env, || Ok(if client::is_paired(&Path::new(&dir).join(FILE), None) { "yes".into() } else { String::new() }))
 }
 
-/// Send today's totals: `apps` is JSON, `[{"app": "YouTube", "seconds": 600}, …]`.
+/// Send today's totals: `apps` is JSON, `[{"app": "YouTube", "seconds": 600}, …]`; `rules` is
+/// the version of the rules this phone has ("" = none), so the PC sends newer ones.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_org_hearth_kid_Native_report<'a>(env: EnvUnowned<'a>, _: JClass<'a>, dir: JString<'a>, day: JString<'a>, apps: JString<'a>) -> JString<'a> {
-    let (dir, day, apps) = (dir.to_string(), day.to_string(), apps.to_string());
+pub extern "system" fn Java_org_hearth_kid_Native_report<'a>(env: EnvUnowned<'a>, _: JClass<'a>, dir: JString<'a>, day: JString<'a>, apps: JString<'a>, rules: JString<'a>) -> JString<'a> {
+    let (dir, day, apps, rules) = (dir.to_string(), day.to_string(), apps.to_string(), rules.to_string());
     answer(env, || {
         let apps: Vec<AppUse> = serde_json::from_str(&apps)?;
         // The PC fills in whose phone this is.
-        client::send(&Path::new(&dir).join(FILE), None, Body::DeviceUsage { user: String::new(), day, apps })?;
+        client::send(&Path::new(&dir).join(FILE), None, Body::DeviceUsage { user: String::new(), day, apps, rules })?;
         Ok(String::new())
+    })
+}
+
+/// The newest rules the PC sent since the last call, as JSON (starts with "{"); "" when none
+/// came; else the error in words.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_hearth_kid_Native_rules<'a>(env: EnvUnowned<'a>, _: JClass<'a>, dir: JString<'a>) -> JString<'a> {
+    let dir = dir.to_string();
+    answer(env, || {
+        let got: Vec<Body> = client::poll(&Path::new(&dir).join(FILE), None)?;
+        let newest = got.into_iter().rev().find_map(|b| match b {
+            Body::KidRules { rules } => Some(rules),
+            _ => None,
+        });
+        Ok(newest.map(|r| serde_json::to_string(&r)).transpose()?.unwrap_or_default())
     })
 }

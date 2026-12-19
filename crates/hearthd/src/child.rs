@@ -174,6 +174,25 @@ pub fn history_body(children: &[Child], store: &store::Store) -> anyhow::Result<
     Ok(hearth_core::Body::History { children: out })
 }
 
+/// What `c`'s own phone enforces: the "phone:" entries of its app limits and always-allowed
+/// apps, its allowed hours per weekday, and teen mode. `version` changes with any of them.
+pub fn kid_rules(c: &Child) -> hearth_core::KidRules {
+    let phone = |a: &str| a.strip_prefix("phone:").map(str::to_string);
+    let mut r = hearth_core::KidRules {
+        version: String::new(),
+        apps: c.rules.apps.iter().filter_map(|a| phone(&a.app).map(|app| hearth_core::AppRule { app, minutes: a.minutes })).collect(),
+        allowed: c.rules.allowed.iter().flatten().filter_map(|a| phone(a)).collect(),
+        hours: c.days.iter().map(|d| d.window.map(|(a, b)| format!("{}-{}", a.format("%H:%M"), b.format("%H:%M")))).collect(),
+        teen: c.rules.teen == Some(true),
+    };
+    // ponytail: std's hasher; a Rust upgrade that changes it only costs each phone one resend.
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    serde_json::to_string(&r).unwrap_or_default().hash(&mut h);
+    r.version = format!("{:016x}", h.finish());
+    r
+}
+
 /// Today's status of every child, for the parent's phone.
 /// Every child's rules for the phones, with their installed Steam games to pick from.
 pub fn rules_body(children: &[Child]) -> hearth_core::Body {
@@ -286,7 +305,7 @@ pub fn my_day(c: &Child, left_s: i64, weekday: usize) -> String {
         .rules
         .apps
         .iter()
-        .filter(|_| !teen)
+        .filter(|a| !teen && !a.app.starts_with("phone:")) // the phone's own, not this PC's
         .map(|a| match a.minutes {
             0 => format!("{} blocked", app_name(&a.app, &games)),
             m => format!("{} {} of {}", app_name(&a.app, &games), hm(c.app_used.get(&a.app).map_or(0, |d| d.as_secs())), hm(m as u64 * 60)),
@@ -296,7 +315,7 @@ pub fn my_day(c: &Child, left_s: i64, weekday: usize) -> String {
         out.push(format!("Apps: {}", apps.join(", ")));
     }
     if let Some(allowed) = c.rules.allowed.as_deref().filter(|a| !a.is_empty()) {
-        let names: Vec<String> = allowed.iter().map(|a| app_name(a, &games)).collect();
+        let names: Vec<String> = allowed.iter().filter(|a| !a.starts_with("phone:")).map(|a| app_name(a, &games)).collect();
         let only = if c.rules.apps_only == Some(true) { " (the only apps you can use)" } else { " (even when time is up)" };
         out.push(format!("Always allowed: {}{only}", names.join(", ")));
     }
@@ -355,8 +374,12 @@ mod tests {
             goal: None,
             goal_told: false,
         };
-        c.rules.apps = vec![hearth_core::AppRule { app: "minecraft".into(), minutes: 60 }, hearth_core::AppRule { app: "org.vinegarhq.Sober".into(), minutes: 0 }];
-        c.rules.allowed = Some(vec!["org.kde.gcompris".into()]);
+        c.rules.apps = vec![
+            hearth_core::AppRule { app: "minecraft".into(), minutes: 60 },
+            hearth_core::AppRule { app: "org.vinegarhq.Sober".into(), minutes: 0 },
+            hearth_core::AppRule { app: "phone:YouTube".into(), minutes: 30 },
+        ];
+        c.rules.allowed = Some(vec!["org.kde.gcompris".into(), "phone:Maps".into()]);
         c.rules.web = Some(hearth_core::WebRule { safesearch: true, block: vec!["tiktok.com".into()], categories: Some(vec!["gambling".into()]), ..Default::default() });
         c.days[0].window = Some((chrono::NaiveTime::from_hms_opt(7, 0, 0).unwrap(), chrono::NaiveTime::from_hms_opt(20, 30, 0).unwrap()));
         assert_eq!(
@@ -368,6 +391,17 @@ mod tests {
              Websites: filtered · SafeSearch · 1 blocked site · blocked: gambling\n\
              Waiting for your parent: 15 more minutes"
         );
+        // The phone's own rules: only "phone:" entries, without the prefix.
+        let k = super::kid_rules(&c);
+        assert_eq!(k.apps, vec![hearth_core::AppRule { app: "YouTube".into(), minutes: 30 }]);
+        assert_eq!(k.allowed, vec!["Maps".to_string()]);
+        assert_eq!((k.hours[0].as_deref(), k.hours[1].as_deref(), k.teen), (Some("07:00-20:30"), None, false));
+        c.rules.apps[2].minutes = 45;
+        assert_ne!(super::kid_rules(&c).version, k.version, "a change makes a new version");
+        c.rules.apps[2].minutes = 30;
+        c.rules.apps[0].minutes = 90;
+        assert_eq!(super::kid_rules(&c).version, k.version, "PC-only changes leave the phone's version alone");
+        c.rules.apps[0].minutes = 60;
         c.parent_lock = true;
         assert!(super::my_day(&c, -1, 1).starts_with("No daily limit · 40 min used today\nYour parent locked the PC for today."));
 

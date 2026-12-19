@@ -1,8 +1,9 @@
 # Hearth Kid
 
-The child's phone (Phase 7). It pairs with the family PC as one child's phone and reports time
-per app every 30 minutes; the parent sees it in the Hearth app's week view as "YouTube (phone)".
-It can't change anything on the PC and receives nothing meant for parents.
+The child's phone (Phase 7). It pairs with the family PC as one child's phone, reports time per
+app every 30 minutes (the parent sees it in the Hearth app's week view as "YouTube (phone)"), and
+enforces that child's phone rules: app limits and allowed hours. It can't change anything on the
+PC and receives nothing meant for parents.
 
 Kotlin with framework APIs only (no dependencies, no Google Play services). The crypto and relay
 client are the Rust core in `rust/` (hearth-core over JNI), built by `build-rust.sh`, which
@@ -21,16 +22,35 @@ The APK is `app/build/outputs/apk/debug/app-debug.apk` (`org.hearth.kid`, debug-
 ## Set up a child's phone
 
 1. On the PC: `sudo hearthd pair --child mia` (works once, for 10 minutes).
-2. Scan the QR with the phone's camera and copy the text (or add `--text` and type it).
-3. In Hearth Kid: **Allow usage access**, **No battery limits**, paste the code, **Pair with the
-   family PC**. The first report goes at once, then every 30 minutes when online.
+2. Scan the QR with the phone's camera and share the text to Hearth Kid (or copy and paste it;
+   `--text` prints it to type).
+3. In Hearth Kid: **Allow usage access**, **Turn on app limits** (Hearth Kid in Accessibility),
+   **No battery limits**, then **Pair with the family PC**. The first report goes at once, then
+   every 30 minutes when online.
 4. `sudo hearthd phones` lists it as "… (mia's phone)"; `sudo hearthd unpair <key>` removes it.
+
+## Rules on the phone
+
+Set in the parent app, Rules, for that child:
+- **App limits:** "+ Add an app" offers the apps the phone has reported ("YouTube (phone)").
+  Minutes a day, or blocked.
+- **Allowed hours:** the child's allowed hours apply on the phone too. Outside them only the
+  child's always-allowed phone apps work.
+- **Teen mode:** nothing is blocked on the phone.
+
+When an app's time is up, it's blocked, or it's outside the allowed hours, Hearth Kid sends the
+child to the home screen with a short message: when the app opens, and every minute while it
+stays open. The phone, messages, the home screen and Hearth Kid always work.
+
+The PC sends the phone's rules when they change, and again whenever a report shows the phone
+has an older version (a change it missed while offline), so they're at most 30 minutes late.
 
 Counted: apps with a launcher icon, by name, from midnight. Not counted: the home screen,
 Hearth Kid itself, background services. The phone's time doesn't count against the PC's daily
 limit (shared time across devices is a later feature).
 
-Not yet: limits and bedtime on the phone; the school route (waits for the spike below).
+Not yet: telling the parent when app limits are switched off in Accessibility; the school route
+(waits for the spike below).
 
 # Location spike (in the same app: **Location test**)
 

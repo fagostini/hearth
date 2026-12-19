@@ -1,8 +1,8 @@
 // Hearth Kid: the child's phone. Pairs with the family PC as this child's phone and reports
 // time per app every 30 minutes; the parent sees it in the Hearth app's week view. It can't
 // change anything on the PC and receives nothing meant for parents.
-// ponytail: reports only; limits and bedtime on the phone come next, the school route after
-// the location spike (SpikeActivity) says go.
+// App limits and allowed hours are enforced on the phone (Limits.kt); the school route waits
+// for the location spike (SpikeActivity).
 package org.hearth.kid
 
 import android.app.Activity
@@ -35,7 +35,9 @@ object Native {
     init { System.loadLibrary("hearth_kid") }
     @JvmStatic external fun pair(dir: String, code: String, name: String): String
     @JvmStatic external fun paired(dir: String): String
-    @JvmStatic external fun report(dir: String, day: String, apps: String): String
+    @JvmStatic external fun report(dir: String, day: String, apps: String, rules: String): String
+    /** The newest rules from the PC as JSON ("{…"), "" if none came, else the error. */
+    @JvmStatic external fun rules(dir: String): String
 }
 
 private const val JOB = 2
@@ -61,9 +63,23 @@ fun todayUsage(ctx: Context): JSONArray {
     return JSONArray(byName.map { (app, sec) -> JSONObject().put("app", app).put("seconds", sec) })
 }
 
+/** Fetch newer rules from the PC, if it sent any. Returns "" or the error. */
+fun fetchRules(ctx: Context): String {
+    val got = Native.rules(ctx.filesDir.path)
+    if (got.startsWith("{")) KidRules.file(ctx).writeText(got)
+    return if (got.startsWith("{")) "" else got
+}
+
+/** Newer rules first, then today's totals with the rules version this phone has (the PC
+ *  answers an old version with new rules, picked up a few seconds later). */
 fun sendReport(ctx: Context): String {
-    val err = Native.report(ctx.filesDir.path, LocalDate.now().toString(), todayUsage(ctx).toString())
+    fetchRules(ctx)
+    val err = Native.report(ctx.filesDir.path, LocalDate.now().toString(), todayUsage(ctx).toString(), KidRules.load(ctx)?.version ?: "")
     note(ctx, if (err.isEmpty()) "Last report: ${java.time.LocalTime.now().withNano(0)}" else "Last report failed: $err")
+    if (err.isEmpty()) {
+        Thread.sleep(5_000)
+        fetchRules(ctx)
+    }
     return err
 }
 
@@ -98,13 +114,25 @@ class KidActivity : Activity() {
         col.addView(status)
         fun button(label: String, onClick: () -> Unit) = Button(this).apply { text = label; setOnClickListener { onClick() } }.also { col.addView(it) }
         button("Allow usage access") { startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
+        button("Turn on app limits") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         button("No battery limits") { startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))) }
-        code = EditText(this).apply { hint = "Paste the code from: sudo hearthd pair --child <name>" }
+        code = EditText(this).apply { hint = "Paste or share here the code from: sudo hearthd pair --child <name>" }
         col.addView(code)
         button("Pair with the family PC") { pair() }
         button("Send report now") { work { sendReport(this) } }
         button("Location test (Phase 7 spike)") { startActivity(Intent(this, SpikeActivity::class.java)) }
         setContentView(ScrollView(this).apply { addView(col) })
+        shared(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        shared(intent)
+    }
+
+    /** The pairing code shared from another app (the camera's QR result): fill it in. */
+    private fun shared(i: Intent?) {
+        if (i?.action == Intent.ACTION_SEND) i.getStringExtra(Intent.EXTRA_TEXT)?.let { code.setText(it.trim()) }
     }
 
     override fun onResume() {
@@ -133,9 +161,20 @@ class KidActivity : Activity() {
         val usage = todayUsage(this).length() > 0
         val battery = getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
         code.visibility = if (paired) android.view.View.GONE else android.view.View.VISIBLE
+        val rules = KidRules.load(this)
+        val limits = rules?.apps?.map { (app, m) -> if (m == 0) "$app blocked" else "$app $m min" }?.joinToString(", ")
         status.text = listOf(
             if (paired) "Paired with the family PC." else "Not paired yet.",
             if (usage) "Usage access: on." else "Usage access: off (needed for reports).",
+            if (limitsOn(this)) "App limits: on." else "App limits: off (turn on Hearth Kid in Accessibility).",
+            when {
+                rules == null -> ""
+                rules.teen -> "Teen mode: nothing is blocked."
+                else -> listOfNotNull(
+                    "Allowed hours today: ${rules.hoursToday()?.replace("-", "–") ?: "any time"}",
+                    limits?.takeIf { it.isNotEmpty() }?.let { "Limits: $it" },
+                ).joinToString("\n")
+            },
             if (battery) "Battery limits: off." else "Battery limits: on (reports may be late).",
             lastNote(this),
         ).filter { it.isNotEmpty() }.joinToString("\n")

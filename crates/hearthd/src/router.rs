@@ -145,7 +145,7 @@ impl Daemon {
         let Some((from, body)) = r.receive(text) else { return };
         let (children, store) = (&mut self.children, &self.store);
         match body {
-            hearth_core::Body::DeviceUsage { user, day, apps } => {
+            hearth_core::Body::DeviceUsage { user, day, apps, rules } => {
                 let Some(c) = children.iter().find(|c| c.user == user) else {
                     return warn!(child = user, "usage from the phone of someone who isn't a child here");
                 };
@@ -155,6 +155,11 @@ impl Daemon {
                         Err(e) => error!(child = user, "{e:#}: phone usage not saved"),
                     },
                     Err(e) => warn!(child = user, "phone usage refused: {e:#}"),
+                }
+                // Its rules are out of date (changed, or a change it missed while offline).
+                let now = crate::child::kid_rules(c);
+                if now.version != rules {
+                    r.send_kid(&from, now);
                 }
             }
             hearth_core::Body::GetRules => {
@@ -177,6 +182,11 @@ impl Daemon {
                 match res {
                     Ok(()) => {
                         info!(user = rules.user, "rules changed from the phone");
+                        if let Some(c) = children.iter().find(|c| c.user == rules.user) {
+                            for k in r.kids_of(&c.user) {
+                                r.send_kid(&k, crate::child::kid_rules(c));
+                            }
+                        }
                         apply_web(children, &self.web_path).await;
                         // New hours or minutes can lock or free a child: the next tick sends that.
                         self.enf.announce = true;
