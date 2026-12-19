@@ -1,7 +1,7 @@
 name: hearth
 description: "Hearth parent app: screen time, requests and rules for your children's Linux PC."
 publish_to: 'none'
-version: 0.2.1+6
+version: 0.2.2+7
 
 environment:
   sdk: ^3.14.0

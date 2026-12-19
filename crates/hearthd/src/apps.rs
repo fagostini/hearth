@@ -63,6 +63,14 @@ pub type Running = HashMap<String, Vec<Target>>;
 
 /// Interpreters and helpers run many different apps: never learned, or every Python app
 /// would count as the first one seen.
+/// Never closed by allowlist mode: Hearth's own windows (the child asks for time from
+/// them) and what the session starts for every user (notification helpers), which has
+/// an entry in the root-owned autostart folder a child can't add to. Another program run
+/// under one of these unit names is still closed by its learned exe.
+pub fn desktop_part(app: &str) -> bool {
+    app.starts_with("org.hearth.") || Path::new("/etc/xdg/autostart").join(format!("{app}.desktop")).exists()
+}
+
 fn generic(exe: &str) -> bool {
     let base = exe.rsplit('/').next().unwrap_or(exe);
     let stem = base.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
