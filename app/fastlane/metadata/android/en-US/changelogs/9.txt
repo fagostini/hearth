@@ -1,0 +1,1 @@
+Works with Hearth Kid, the new app for a child's own phone: the week view shows the phone's app time, Rules can limit or block the phone's apps, and you get an alert if app limits are switched off on the phone or it stops reporting.
