@@ -1,6 +1,6 @@
 # 02b — Hearth: extensions plan, gaps, schedule, stack review (Dec 2026)
 
-Companion to `02-parental-controls.md` (the original spec) and `~/Projects/hearth/TODO.md`.
+Companion to [SPEC.md](SPEC.md) (the original spec) and [TODO.md](../TODO.md).
 Hearth's state on 17 Dec 2026: v0.1.3 shipped, about 4 weeks old, 50 commits. The hand-written code is about 2.6k lines of Rust (`hearthd`, `hearth-dns`, `hearth-agent`, `hearth-core`, bridge) and about 2.7k lines of Dart. `screens.dart` alone is 1,933 lines.
 
 ---
@@ -122,7 +122,7 @@ Sources: a fresh web check (Dec 2026) and a read of Hearth's code and TODO.
 
 ## 5. Schedule
 
-Assumptions: the November pace was M1–M7 in about 4 weeks (with Claude). This plan assumes **half that speed**, because every phase needs real-device validation (the VM and phone test table in `02-parental-controls.md` §12). Each phase ends with a release and a validation row. Dates start 4 Jan 2027.
+Assumptions: the November pace was M1–M7 in about 4 weeks (with Claude). This plan assumes **half that speed**, because every phase needs real-device validation (the VM and phone test table in [SPEC.md](SPEC.md) §12). Each phase ends with a release and a validation row. Dates start 4 Jan 2027.
 
 | Phase | Weeks | Dates (2027) | Content | Release / gate |
 |---|---|---|---|---|
