@@ -1,6 +1,6 @@
 # 02b — Hearth: extensions plan, gaps, schedule, stack review (Dec 2026)
 
-Companion to [SPEC.md](SPEC.md) (the original spec) and [TODO.md](../TODO.md).
+Companion to [SPEC.md](SPEC.md) (the original spec) and [TODO.md](../TODO.md). The Education ideas it cites are in [ideas/](ideas/): 01 learning ledger, 02 local tutor, 04 kid-ready PC.
 Hearth's state on 17 Dec 2026: v0.1.3 shipped, about 4 weeks old, 50 commits. The hand-written code is about 2.6k lines of Rust (`hearthd`, `hearth-dns`, `hearth-agent`, `hearth-core`, bridge) and about 2.7k lines of Dart. `screens.dart` alone is 1,933 lines.
 
 ---
