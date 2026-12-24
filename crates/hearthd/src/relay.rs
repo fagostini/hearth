@@ -327,11 +327,10 @@ impl Relay {
                 self.save_or_warn();
                 // Requests also wake a closed app: the same sealed envelope goes to
                 // the phone's push endpoint. Nothing readable leaves the PC.
-                if matches!(body, Body::ExtensionRequest { .. }) {
-                    if let Some(ep) = self.push.get(&self.peers[i].public) {
+                if matches!(body, Body::ExtensionRequest { .. })
+                    && let Some(ep) = self.push.get(&self.peers[i].public) {
                         post(ep.clone(), env.clone());
                     }
-                }
                 publish(&self.url, &self.topic_for(&self.peers[i].public), env)
             }
             Err(e) => warn!(%e, "seal failed"),
@@ -510,14 +509,13 @@ impl Relay {
                                 backoff = 0;
                                 break;
                             }
-                            if let Ok(ev) = serde_json::from_str::<Event>(&line) {
-                                if ev.event == "message" {
+                            if let Ok(ev) = serde_json::from_str::<Event>(&line)
+                                && ev.event == "message" {
                                     since = ev.id;
                                     if tx.send(ev.message).is_err() {
                                         return;
                                     }
                                 }
-                            }
                         }
                     }
                     Err(e) => warn!(%e, "relay connection failed"),
@@ -548,7 +546,13 @@ fn post(url: String, body: String) {
     });
 }
 
+/// What ntfy takes as one message; anything longer becomes an attachment no phone opens.
+const RELAY_MAX: usize = 4096;
+
 fn publish(url: &str, topic: &str, body: String) {
+    if body.len() > RELAY_MAX {
+        warn!(bytes = body.len(), "message too long for the relay: the phone won't get it");
+    }
     let u = format!("{url}/{topic}");
     std::thread::spawn(move || {
         if let Err(e) = ureq::post(&u).config().timeout_global(Some(Duration::from_secs(15))).build().send(body) {

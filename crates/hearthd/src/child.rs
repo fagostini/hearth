@@ -195,17 +195,19 @@ pub fn kid_rules(c: &Child) -> hearth_core::KidRules {
 
 /// Today's status of every child, for the parent's phone.
 /// Every child's rules for the phones, with their installed Steam games to pick from.
-pub fn rules_body(children: &[Child]) -> hearth_core::Body {
+/// One message per child: the relay takes 4096 bytes a message, and phones merge by user.
+/// ponytail: one child with a very long block list or Steam library can still be too big
+/// (the relay logs a warning); split the lists off like `Apps` if that turns up.
+pub fn rules_bodies(children: &[Child]) -> Vec<hearth_core::Body> {
     let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
-    hearth_core::Body::Rules {
-        children: children
-            .iter()
-            .map(|c| {
-                let games = crate::config::home_of(&passwd, &c.user).map(|h| crate::apps::steam_games(&h)).unwrap_or_default();
-                hearth_core::Rules { games: (!games.is_empty()).then_some(games), ..c.rules.clone() }
-            })
-            .collect(),
+    let one = |c: &Child| {
+        let games = crate::config::home_of(&passwd, &c.user).map(|h| crate::apps::steam_games(&h)).unwrap_or_default();
+        hearth_core::Body::Rules { children: vec![hearth_core::Rules { games: (!games.is_empty()).then_some(games), ..c.rules.clone() }] }
+    };
+    if children.is_empty() {
+        return vec![hearth_core::Body::Rules { children: vec![] }]; // still an answer
     }
+    children.iter().map(one).collect()
 }
 
 pub fn status_body(children: &[Child], shared: &api::Shared) -> hearth_core::Body {
@@ -352,8 +354,8 @@ pub fn my_day(c: &Child, left_s: i64, weekday: usize) -> String {
 mod tests {
     #[test]
     fn my_day_in_words() {
-        let mut c = super::Child {
-            user: "mia".into(),
+        let kid = |user: &str| super::Child {
+            user: user.into(),
             uid: 1001,
             rules: Default::default(),
             days: Default::default(),
@@ -374,6 +376,12 @@ mod tests {
             goal: None,
             goal_told: false,
         };
+        // One relay message per child (4096 bytes each), and still an answer with none.
+        let per_child = super::rules_bodies(&[kid("mia"), kid("leo")]);
+        assert_eq!(per_child.len(), 2);
+        assert!(per_child.iter().all(|b| matches!(b, hearth_core::Body::Rules { children } if children.len() == 1)));
+        assert_eq!(super::rules_bodies(&[]), vec![hearth_core::Body::Rules { children: vec![] }]);
+        let mut c = kid("mia");
         c.rules.apps = vec![
             hearth_core::AppRule { app: "minecraft".into(), minutes: 60 },
             hearth_core::AppRule { app: "org.vinegarhq.Sober".into(), minutes: 0 },

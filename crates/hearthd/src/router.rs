@@ -167,7 +167,9 @@ impl Daemon {
                 }
             }
             hearth_core::Body::GetRules => {
-                r.send(&from, crate::child::rules_body(children));
+                for b in crate::child::rules_bodies(children) {
+                    r.send(&from, b);
+                }
             }
             hearth_core::Body::GetApps { user } => {
                 let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
@@ -211,7 +213,9 @@ impl Daemon {
                     }
                 }
                 // Always answer with what is in force now, so the app shows the truth.
-                r.broadcast(crate::child::rules_body(children));
+                for b in crate::child::rules_bodies(children) {
+                    r.broadcast(b);
+                }
                 if ok {
                     let who = r.name_of(&from);
                     self.audit(&who, &from, "rules", &rules.user, 0, true);
@@ -294,7 +298,9 @@ impl Daemon {
             self.audit("PC", "", "teen", user, 0, true);
         }
         if let Some(r) = self.relay.as_mut().filter(|_| !changed.is_empty()) {
-            r.broadcast(crate::child::rules_body(&self.children));
+            for b in crate::child::rules_bodies(&self.children) {
+                r.broadcast(b);
+            }
         }
     }
 

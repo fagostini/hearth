@@ -423,7 +423,6 @@ class Hub extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// ponytail: fixed name; a "name this phone" field when there are settings.
   /// [name] tells phones apart on the PC (`hearthd phones`); trimmed, at most 40 characters.
   Future<void> pair(String code, {String name = "Parent's phone"}) async {
     var phoneName = name.trim();
@@ -474,10 +473,10 @@ class Hub extends ChangeNotifier {
 
   List<String> _statusUsers = [];
 
-  /// Colour set for a child, the same on every screen: by position in the PC's list (rules
-  /// and status come in the same order; whichever arrived first).
+  /// Colour set for a child, the same on every screen: by position in the PC's list. From
+  /// the status when there is one: rules come one message per child, in no sure order.
   (Color, Color, Color) paletteFor(String user) {
-    final i = (rules.isNotEmpty ? rules.keys.toList() : _statusUsers).indexOf(user);
+    final i = (_statusUsers.isNotEmpty ? _statusUsers : rules.keys.toList()).indexOf(user);
     return palette[(i < 0 ? 0 : i) % palette.length];
   }
 
