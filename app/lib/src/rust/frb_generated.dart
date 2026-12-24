@@ -67,7 +67,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -941103510;
+  int get rustContentHash => -872613055;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -140,6 +140,12 @@ abstract class RustLibApi extends BaseApi {
   Future<List<Msg>> crateApiPoll({
     required String statePath,
     required List<int> stateKey,
+  });
+
+  Future<void> crateApiRequestApps({
+    required String statePath,
+    required List<int> stateKey,
+    required String user,
   });
 
   Future<void> crateApiRequestAudit({
@@ -582,6 +588,42 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
+  Future<void> crateApiRequestApps({
+    required String statePath,
+    required List<int> stateKey,
+    required String user,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(statePath, serializer);
+          sse_encode_list_prim_u_8_loose(stateKey, serializer);
+          sse_encode_String(user, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 12,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiRequestAppsConstMeta,
+        argValues: [statePath, stateKey, user],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiRequestAppsConstMeta => const TaskConstMeta(
+    debugName: "request_apps",
+    argNames: ["statePath", "stateKey", "user"],
+  );
+
+  @override
   Future<void> crateApiRequestAudit({
     required String statePath,
     required List<int> stateKey,
@@ -595,7 +637,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 12,
+            funcId: 13,
             port: port_,
           );
         },
@@ -629,7 +671,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 13,
+            funcId: 14,
             port: port_,
           );
         },
@@ -663,7 +705,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 14,
+            funcId: 15,
             port: port_,
           );
         },
@@ -697,7 +739,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 15,
+            funcId: 16,
             port: port_,
           );
         },
@@ -737,7 +779,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 16,
+            funcId: 17,
             port: port_,
           );
         },
@@ -773,7 +815,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 17,
+            funcId: 18,
             port: port_,
           );
         },
@@ -809,7 +851,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 18,
+            funcId: 19,
             port: port_,
           );
         },
@@ -936,6 +978,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  DayRule dco_decode_day_rule(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return DayRule(
+      minutes: dco_decode_u_32(arr[0]),
+      window: dco_decode_opt_String(arr[1]),
+    );
+  }
+
+  @protected
   DayUse dco_decode_day_use(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -1016,6 +1070,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<DayRule> dco_decode_list_day_rule(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_day_rule).toList();
+  }
+
+  @protected
   List<DayUse> dco_decode_list_day_use(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_day_use).toList();
@@ -1088,19 +1148,26 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           fresh: dco_decode_bool(raw[2]),
         );
       case 7:
+        return Msg_Apps(
+          user: dco_decode_String(raw[1]),
+          part_: dco_decode_u_16(raw[2]),
+          more: dco_decode_bool(raw[3]),
+          apps: dco_decode_list_game(raw[4]),
+        );
+      case 8:
         return Msg_Hello(
           proto: dco_decode_u_16(raw[1]),
           caps: dco_decode_list_String(raw[2]),
         );
-      case 8:
+      case 9:
         return Msg_Module(
           id: dco_decode_String(raw[1]),
           v: dco_decode_u_16(raw[2]),
           payload: dco_decode_String(raw[3]),
         );
-      case 9:
-        return Msg_Online();
       case 10:
+        return Msg_Online();
+      case 11:
         return Msg_Problem(text: dco_decode_String(raw[1]));
       default:
         throw Exception("unreachable");
@@ -1129,8 +1196,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Rules dco_decode_rules(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 13)
-      throw Exception('unexpected arr length: expect 13 but see ${arr.length}');
+    if (arr.length != 15)
+      throw Exception('unexpected arr length: expect 15 but see ${arr.length}');
     return Rules(
       user: dco_decode_String(arr[0]),
       schoolMinutes: dco_decode_u_32(arr[1]),
@@ -1145,6 +1212,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       teen: dco_decode_bool(arr[10]),
       teenFrom: dco_decode_String(arr[11]),
       webOff: dco_decode_opt_box_autoadd_web_rule(arr[12]),
+      days: dco_decode_list_day_rule(arr[13]),
+      name: dco_decode_String(arr[14]),
     );
   }
 
@@ -1284,6 +1353,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  DayRule sse_decode_day_rule(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_minutes = sse_decode_u_32(deserializer);
+    var var_window = sse_decode_opt_String(deserializer);
+    return DayRule(minutes: var_minutes, window: var_window);
+  }
+
+  @protected
   DayUse sse_decode_day_use(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_date = sse_decode_String(deserializer);
@@ -1404,6 +1481,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<DayRule> sse_decode_list_day_rule(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <DayRule>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_day_rule(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   List<DayUse> sse_decode_list_day_use(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -1516,17 +1605,28 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         var var_fresh = sse_decode_bool(deserializer);
         return Msg_Audit(entries: var_entries, fresh: var_fresh);
       case 7:
+        var var_user = sse_decode_String(deserializer);
+        var var_part_ = sse_decode_u_16(deserializer);
+        var var_more = sse_decode_bool(deserializer);
+        var var_apps = sse_decode_list_game(deserializer);
+        return Msg_Apps(
+          user: var_user,
+          part_: var_part_,
+          more: var_more,
+          apps: var_apps,
+        );
+      case 8:
         var var_proto = sse_decode_u_16(deserializer);
         var var_caps = sse_decode_list_String(deserializer);
         return Msg_Hello(proto: var_proto, caps: var_caps);
-      case 8:
+      case 9:
         var var_id = sse_decode_String(deserializer);
         var var_v = sse_decode_u_16(deserializer);
         var var_payload = sse_decode_String(deserializer);
         return Msg_Module(id: var_id, v: var_v, payload: var_payload);
-      case 9:
-        return Msg_Online();
       case 10:
+        return Msg_Online();
+      case 11:
         var var_text = sse_decode_String(deserializer);
         return Msg_Problem(text: var_text);
       default:
@@ -1583,6 +1683,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_teen = sse_decode_bool(deserializer);
     var var_teenFrom = sse_decode_String(deserializer);
     var var_webOff = sse_decode_opt_box_autoadd_web_rule(deserializer);
+    var var_days = sse_decode_list_day_rule(deserializer);
+    var var_name = sse_decode_String(deserializer);
     return Rules(
       user: var_user,
       schoolMinutes: var_schoolMinutes,
@@ -1597,6 +1699,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       teen: var_teen,
       teenFrom: var_teenFrom,
       webOff: var_webOff,
+      days: var_days,
+      name: var_name,
     );
   }
 
@@ -1742,6 +1846,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_day_rule(DayRule self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_32(self.minutes, serializer);
+    sse_encode_opt_String(self.window, serializer);
+  }
+
+  @protected
   void sse_encode_day_use(DayUse self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.date, serializer);
@@ -1827,6 +1938,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
       sse_encode_child_history(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_day_rule(List<DayRule> self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_day_rule(item, serializer);
     }
   }
 
@@ -1933,19 +2053,30 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_i_32(6, serializer);
         sse_encode_list_audit_item(entries, serializer);
         sse_encode_bool(fresh, serializer);
-      case Msg_Hello(proto: final proto, caps: final caps):
+      case Msg_Apps(
+        user: final user,
+        part_: final part_,
+        more: final more,
+        apps: final apps,
+      ):
         sse_encode_i_32(7, serializer);
+        sse_encode_String(user, serializer);
+        sse_encode_u_16(part_, serializer);
+        sse_encode_bool(more, serializer);
+        sse_encode_list_game(apps, serializer);
+      case Msg_Hello(proto: final proto, caps: final caps):
+        sse_encode_i_32(8, serializer);
         sse_encode_u_16(proto, serializer);
         sse_encode_list_String(caps, serializer);
       case Msg_Module(id: final id, v: final v, payload: final payload):
-        sse_encode_i_32(8, serializer);
+        sse_encode_i_32(9, serializer);
         sse_encode_String(id, serializer);
         sse_encode_u_16(v, serializer);
         sse_encode_String(payload, serializer);
       case Msg_Online():
-        sse_encode_i_32(9, serializer);
-      case Msg_Problem(text: final text):
         sse_encode_i_32(10, serializer);
+      case Msg_Problem(text: final text):
+        sse_encode_i_32(11, serializer);
         sse_encode_String(text, serializer);
     }
   }
@@ -1999,6 +2130,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.teen, serializer);
     sse_encode_String(self.teenFrom, serializer);
     sse_encode_opt_box_autoadd_web_rule(self.webOff, serializer);
+    sse_encode_list_day_rule(self.days, serializer);
+    sse_encode_String(self.name, serializer);
   }
 
   @protected

@@ -30,7 +30,7 @@ pub struct Kid {
     pub ai: Vec<String>,
 }
 
-/// A Steam game: id "steam:" plus its AppId.
+/// A Steam game (id "steam:" plus its AppId), or a desktop app (its app ID).
 pub struct Game {
     pub id: String,
     pub name: String,
@@ -65,6 +65,16 @@ pub struct Rules {
     pub teen_from: String,
     /// The web rule from before filtering was switched off (the PC keeps it), to restore.
     pub web_off: Option<WebRule>,
+    /// A rule per weekday, Monday first (protocol 12): seven, or none for school days and
+    /// weekends only.
+    pub days: Vec<DayRule>,
+    /// What the family calls the child (protocol 12); "" = the account name.
+    pub name: String,
+}
+
+pub struct DayRule {
+    pub minutes: u32,
+    pub window: Option<String>,
 }
 
 pub struct AppRule {
@@ -117,6 +127,8 @@ impl From<hearth_core::Rules> for Rules {
             games: r.games.unwrap_or_default().into_iter().map(|g| Game { id: g.id, name: g.name }).collect(),
             teen: r.teen.unwrap_or(false),
             teen_from: r.teen_from.unwrap_or_default(),
+            days: r.days.unwrap_or_default().into_iter().map(|d| DayRule { minutes: d.minutes, window: d.window }).collect(),
+            name: r.name.unwrap_or_default(),
         }
     }
 }
@@ -143,6 +155,8 @@ impl From<Rules> for hearth_core::Rules {
             teen: Some(r.teen),
             teen_from: Some(r.teen_from),
             web_off: None, // the PC's copy, not sent back
+            days: Some(r.days.into_iter().map(|d| hearth_core::DayRule { minutes: d.minutes, window: d.window }).collect()),
+            name: Some(r.name),
         }
     }
 }
@@ -171,6 +185,9 @@ pub enum Msg {
     /// Parent actions, newest first (protocol 8). `new`: just done on another phone or at
     /// the PC; else the answer to `request_audit`.
     Audit { entries: Vec<AuditItem>, fresh: bool },
+    /// Desktop apps on the PC that `user` could be limited in (protocol 12), in parts:
+    /// `part` counts from 0, `more` says another follows.
+    Apps { user: String, part: u16, more: bool, apps: Vec<Game> },
     /// The PC's answer to `hello`: its protocol version and the modules it has.
     Hello { proto: u16, caps: Vec<String> },
     /// A module's message; `payload` is JSON.
@@ -219,12 +236,19 @@ pub fn request_audit(state_path: String, state_key: Vec<u8>) -> anyhow::Result<(
     client::send(Path::new(&state_path), Some(&key(&state_key)?), Body::GetAudit)
 }
 
+/// Ask which desktop apps `user` has on the PC (protocol 12); answered with `Msg::Apps`.
+pub fn request_apps(state_path: String, state_key: Vec<u8>, user: String) -> anyhow::Result<()> {
+    client::send(Path::new(&state_path), Some(&key(&state_key)?), Body::GetApps { user })
+}
+
 pub fn request_rules(state_path: String, state_key: Vec<u8>) -> anyhow::Result<()> {
     client::send(Path::new(&state_path), Some(&key(&state_key)?), Body::GetRules)
 }
 
 pub fn set_rules(state_path: String, state_key: Vec<u8>, rules: Rules) -> anyhow::Result<()> {
-    client::send(Path::new(&state_path), Some(&key(&state_key)?), Body::SetRules { rules: rules.into() })
+    // A long block list doesn't fit one relay message.
+    let k = key(&state_key)?;
+    hearth_core::parts(Body::SetRules { rules: rules.into() }).into_iter().try_for_each(|b| client::send(Path::new(&state_path), Some(&k), b))
 }
 
 /// Lock a child for the rest of today, or lift that lock (protocol 3).
@@ -302,6 +326,11 @@ fn listen_on(state_path: String, k: client::StateKey, sink: StreamSink<Msg>) -> 
         Path::new(&state_path),
         Some(&k),
         |body| {
+            let Some(body) = hearth_core::join(&state_path, body) else { return true };
+            // The PC changed topic (a phone was unpaired): follow it, nothing to show.
+            if hearth_core::follow_topic(Path::new(&state_path), Some(&k), &body) {
+                return true;
+            }
             remember(&state_path, &k, &body);
             match to_msg(body) {
                 Some(msg) => sink.add(msg).is_ok(), // false once Dart has cancelled the stream
@@ -348,6 +377,7 @@ fn to_msg(body: Body) -> Option<Msg> {
                 },
                 Body::Hello { proto, caps } => Msg::Hello { proto, caps },
                 Body::Module { id, v, payload } => Msg::Module { id, v, payload: payload.to_string() },
+                Body::Apps { user, part, more, apps } => Msg::Apps { user, part, more, apps: apps.into_iter().map(|g| Game { id: g.id, name: g.name }).collect() },
         _ => return None,
     })
 }
@@ -358,13 +388,21 @@ pub fn set_push(state_path: String, state_key: Vec<u8>, endpoint: Option<String>
 
 /// Decrypt a message that arrived by push while the app was closed.
 pub fn open_push(state_path: String, state_key: Vec<u8>, payload: Vec<u8>) -> anyhow::Result<Option<Msg>> {
-    let body = client::open_push(Path::new(&state_path), Some(&key(&state_key)?), &payload)?;
+    let k = key(&state_key)?;
+    let body = client::open_push(Path::new(&state_path), Some(&k), &payload)?;
+    let Some(body) = hearth_core::join(&state_path, body) else { return Ok(None) };
+    hearth_core::follow_topic(Path::new(&state_path), Some(&k), &body);
     Ok(to_msg(body))
 }
 
 /// What the PC sent since the app last heard from the relay (hourly background check).
 pub fn poll(state_path: String, state_key: Vec<u8>) -> anyhow::Result<Vec<Msg>> {
-    let bodies = client::poll(Path::new(&state_path), Some(&key(&state_key)?))?;
+    let k = key(&state_key)?;
+    let bodies: Vec<Body> = client::poll(Path::new(&state_path), Some(&k))?;
+    let bodies: Vec<Body> = bodies.into_iter().filter_map(|b| hearth_core::join(&state_path, b)).collect();
+    for b in &bodies {
+        hearth_core::follow_topic(Path::new(&state_path), Some(&k), b);
+    }
     Ok(bodies.into_iter().filter_map(to_msg).collect())
 }
 

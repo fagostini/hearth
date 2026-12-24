@@ -241,6 +241,9 @@ String appName(String id) {
     final g = hub?.rules.values.expand((r) => r.games).where((g) => g.id == id).firstOrNull;
     return g?.name ?? 'Steam game ${id.substring(6)}';
   }
+  // The name its menu entry has, once the PC's app list was asked for (adding an app).
+  final known = hub?.installed.values.expand((a) => a).where((g) => g.id == id).firstOrNull;
+  if (known != null) return known.name;
   final last = id.split('.').last.split('_').first;
   return last.isEmpty ? id : last[0].toUpperCase() + last.substring(1);
 }

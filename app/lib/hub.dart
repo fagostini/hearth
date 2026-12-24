@@ -100,6 +100,16 @@ class Hub extends ChangeNotifier {
   final Map<String, rust.Rules> rules = {}; // by Linux username
   final Map<String, rust.ChildHistory> history = {};
 
+  /// Desktop apps on the PC per child (protocol 12), asked for when adding an app limit.
+  /// [installedDone]: the PC's whole answer has arrived.
+  final Map<String, List<rust.Game>> installed = {};
+  final Set<String> installedDone = {};
+
+  Future<void> requestApps(String user) {
+    installedDone.remove(user);
+    return rust.requestApps(statePath: statePath, stateKey: stateKey, user: user);
+  }
+
   /// The PC's protocol version and modules, from its Hello. 1 until it answers (an older
   /// PC never does). Features newer than protocol 1 check this before sending.
   int pcProto = 1;
@@ -344,7 +354,7 @@ class Hub extends ChangeNotifier {
             for (final r in requests)
               TimeRequest(
                 id: r.id,
-                child: this.children!.where((c) => c.name == r.child.name).firstOrNull ?? r.child,
+                child: this.children!.where((c) => c.user == r.child.user).firstOrNull ?? r.child,
                 minutes: r.minutes,
                 reason: r.reason,
                 lockedAt: r.lockedAt,
@@ -355,7 +365,7 @@ class Hub extends ChangeNotifier {
         problem = null;
         if (!_fromToday(id)) break;
         final kid =
-            children?.where((c) => c.name == _display(user)).firstOrNull ?? _child(paletteFor(user), null, name: user);
+            children?.where((c) => c.user == user).firstOrNull ?? _child(paletteFor(user), null, name: user);
         requests.removeWhere((r) => r.id == id);
         requests.insert(
           0,
@@ -371,6 +381,7 @@ class Hub extends ChangeNotifier {
         for (final r in children) {
           rules[r.user] = r;
           unconfirmed.remove(r.user);
+          r.name.isEmpty ? _names.remove(r.user) : _names[r.user] = r.name;
         }
         // The cards show the day's allowance from the rules (see _child).
         if (this.children != null) {
@@ -391,6 +402,9 @@ class Hub extends ChangeNotifier {
         } else {
           audit = entries;
         }
+      case rust.Msg_Apps(:final user, part_: final part, :final more, :final apps):
+        installed[user] = [...(part == 0 ? const <rust.Game>[] : installed[user] ?? const <rust.Game>[]), ...apps];
+        if (!more) installedDone.add(user);
       case rust.Msg_Hello(:final proto, :final caps):
         pcProto = proto;
         pcCaps = caps;
@@ -409,7 +423,6 @@ class Hub extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// ponytail: fixed name; a "name this phone" field when there are settings.
   /// [name] tells phones apart on the PC (`hearthd phones`); trimmed, at most 40 characters.
   Future<void> pair(String code, {String name = "Parent's phone"}) async {
     var phoneName = name.trim();
@@ -460,10 +473,10 @@ class Hub extends ChangeNotifier {
 
   List<String> _statusUsers = [];
 
-  /// Colour set for a child, the same on every screen: by position in the PC's list (rules
-  /// and status come in the same order; whichever arrived first).
+  /// Colour set for a child, the same on every screen: by position in the PC's list. From
+  /// the status when there is one: rules come one message per child, in no sure order.
   (Color, Color, Color) paletteFor(String user) {
-    final i = (rules.isNotEmpty ? rules.keys.toList() : _statusUsers).indexOf(user);
+    final i = (_statusUsers.isNotEmpty ? _statusUsers : rules.keys.toList()).indexOf(user);
     return palette[(i < 0 ? 0 : i) % palette.length];
   }
 
@@ -505,10 +518,13 @@ class Hub extends ChangeNotifier {
     final unlimited = leftS < 0;
     // Outside allowed hours or locked by a parent, nothing is left, but the day's allowance
     // still is what it is ("0 min of 1 h 45", not "0 min of 0 min").
-    // ponytail: school/weekend minutes only; per-weekday overrides and extra time not added.
+    // ponytail: the day's rule only; extra time not added.
+    final weekday = DateTime.now().weekday;
     final day = rule == null
         ? 0
-        : (DateTime.now().weekday >= DateTime.saturday ? rule.weekendMinutes : rule.schoolMinutes);
+        : rule.days.length == 7
+        ? rule.days[weekday - 1].minutes
+        : (weekday >= DateTime.saturday ? rule.weekendMinutes : rule.schoolMinutes);
     final limit = unlimited ? 0 : max(used + (leftS + 59) ~/ 60, (k?.hours ?? false) || (k?.parent ?? false) ? day : 0);
     final over = k?.over ?? false;
     final parent = k?.parent ?? false;
@@ -542,10 +558,14 @@ class Hub extends ChangeNotifier {
     );
   }
 
-  /// Linux usernames are lower case ("mia"); show "Mia".
-  /// ponytail: a display name per child comes with editable rules.
+  /// The name the parents gave the child (Rules, kept on the PC); else the Linux username
+  /// with a capital ("mia" -> "Mia").
+  /// ponytail: one table for every paired PC, so each screen finds a name without its hub;
+  /// the same account named differently on two PCs shows the name that arrived last.
+  static final Map<String, String> _names = {};
   static String display(String user) => _display(user);
-  static String _display(String user) => user.isEmpty ? user : user[0].toUpperCase() + user.substring(1);
+  static String _display(String user) =>
+      _names[user] ?? (user.isEmpty ? user : user[0].toUpperCase() + user.substring(1));
 
   /// Signature colours per child, in order: (colour, tint, ink on tint).
   static const palette = [

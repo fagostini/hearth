@@ -17,6 +17,8 @@ rust.Rules _r(String user, rust.WebRule? web) => rust.Rules(
   teen: false,
   teenFrom: '',
   webOff: null,
+  days: const [],
+  name: '',
 );
 
 void main() {

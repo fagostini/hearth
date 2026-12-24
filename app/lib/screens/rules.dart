@@ -22,6 +22,8 @@ rust.Rules _copy(
   bool? appsOnly,
   bool? teen,
   String? teenFrom,
+  List<rust.DayRule>? days,
+  String? name,
 }) => rust.Rules(
   user: r.user,
   schoolMinutes: school ?? r.schoolMinutes,
@@ -36,6 +38,41 @@ rust.Rules _copy(
   teen: teen ?? r.teen,
   teenFrom: teenFrom ?? r.teenFrom,
   webOff: r.webOff,
+  days: days ?? r.days,
+  name: name ?? r.name,
+);
+
+const _weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+
+/// One weekday's rule changed. The school day and weekend fields follow Monday and Saturday:
+/// an older PC or phone knows only those.
+rust.Rules _withDay(rust.Rules r, int i, {int? minutes, String? Function()? window}) {
+  final days = [
+    for (final (n, d) in r.days.indexed)
+      n == i ? rust.DayRule(minutes: minutes ?? d.minutes, window: window != null ? window() : d.window) : d,
+  ];
+  return _copy(
+    r,
+    days: days,
+    school: days[0].minutes,
+    weekend: days[5].minutes,
+    schoolWindow: () => days[0].window,
+    weekendWindow: () => days[5].window,
+  );
+}
+
+/// A rule per weekday, starting from what school days and weekends have now.
+rust.Rules _perDay(rust.Rules r, bool on) => _copy(
+  r,
+  days: on
+      ? [
+          for (var i = 0; i < 7; i++)
+            rust.DayRule(
+              minutes: i < 5 ? r.schoolMinutes : r.weekendMinutes,
+              window: i < 5 ? r.schoolWindow : r.weekendWindow,
+            ),
+        ]
+      : const [],
 );
 
 /// Ready-made lists the PC's resolver downloads (hearth_core::CATEGORIES), in words.
@@ -74,6 +111,8 @@ final _demoRules = [
     teen: false,
     teenFrom: '',
     webOff: null,
+    days: [],
+    name: '',
   ),
   rust.Rules(
     user: 'Leo',
@@ -89,6 +128,8 @@ final _demoRules = [
     teen: false,
     teenFrom: '',
     webOff: null,
+    days: [],
+    name: '',
   ),
 ];
 
@@ -198,6 +239,33 @@ class _RulesScreenState extends State<RulesScreen> {
                 ),
         ),
         if (all.length < 2) Text(live ? Hub.display(r.user) : r.user, style: display(18, weight: 700, color: ink)),
+        // The family's name for the child, kept on the PC so every phone shows it. An older
+        // PC ignores it, so it isn't offered there.
+        if (live && h.pcProto >= 12)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              icon: const Icon(Icons.edit_outlined, size: 18),
+              label: Text(r.name.isEmpty ? 'Change the name shown' : 'Shown as ${r.name} · account ${r.user}'),
+              style: TextButton.styleFrom(
+                foregroundColor: ink,
+                padding: EdgeInsets.zero,
+                minimumSize: const Size(0, 44),
+                textStyle: body(13, weight: 600),
+              ),
+              onPressed: () async {
+                final n = await _ask(
+                  'Name for ${r.user}',
+                  'Name',
+                  Hub.display(r.user),
+                  initial: r.name,
+                  ok: 'Save',
+                  maxLength: 40,
+                );
+                if (n != null && n.trim() != r.name) _edit(h, _copy(r, name: n.trim()));
+              },
+            ),
+          ),
         const SizedBox(height: 16),
         // An older PC ignores it, so it isn't offered there.
         if (h == null || h.pcProto >= 10) ...[
@@ -248,15 +316,42 @@ class _RulesScreenState extends State<RulesScreen> {
           const SizedBox(height: 14),
         ],
         _section(r.teen ? 'Suggested time a day' : 'Screen time a day', [
-          _stepper('School days', r.schoolMinutes, (v) => _edit(h, _copy(r, school: v))),
-          const SizedBox(height: 12),
-          _stepper('Weekends', r.weekendMinutes, (v) => _edit(h, _copy(r, weekend: v))),
+          if (r.days.length == 7)
+            for (final (i, d) in r.days.indexed) ...[
+              if (i > 0) const SizedBox(height: 12),
+              _stepper(_weekdays[i], d.minutes, (v) => _edit(h, _withDay(r, i, minutes: v))),
+            ]
+          else ...[
+            _stepper('School days', r.schoolMinutes, (v) => _edit(h, _copy(r, school: v))),
+            const SizedBox(height: 12),
+            _stepper('Weekends', r.weekendMinutes, (v) => _edit(h, _copy(r, weekend: v))),
+          ],
+          // An older PC ignores per-day rules, so they aren't offered there.
+          if (h == null || h.pcProto >= 12)
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              value: r.days.length == 7,
+              onChanged: (v) => _edit(h, _perDay(r, v)),
+              activeTrackColor: const Color(0xFF1F9A8A),
+              title: Text('Different each day', style: body(15)),
+              subtitle: Text(
+                'Time and allowed hours per weekday, for example less on a training day',
+                style: body(12, color: C.muted),
+              ),
+            ),
         ]),
         const SizedBox(height: 14),
         _section('Allowed hours', [
-          _window('School days', r.schoolWindow, color, (w) => _edit(h, _copy(r, schoolWindow: () => w))),
-          const SizedBox(height: 12),
-          _window('Weekends', r.weekendWindow, color, (w) => _edit(h, _copy(r, weekendWindow: () => w))),
+          if (r.days.length == 7)
+            for (final (i, d) in r.days.indexed) ...[
+              if (i > 0) const SizedBox(height: 12),
+              _window(_weekdays[i], d.window, color, (w) => _edit(h, _withDay(r, i, window: () => w))),
+            ]
+          else ...[
+            _window('School days', r.schoolWindow, color, (w) => _edit(h, _copy(r, schoolWindow: () => w))),
+            const SizedBox(height: 12),
+            _window('Weekends', r.weekendWindow, color, (w) => _edit(h, _copy(r, weekendWindow: () => w))),
+          ],
           const SizedBox(height: 6),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -608,8 +703,15 @@ class _RulesScreenState extends State<RulesScreen> {
     _undo('$label: any time now', () => set(window));
   }
 
-  Future<String?> _ask(String title, String label, String hint) {
-    final field = TextEditingController();
+  Future<String?> _ask(
+    String title,
+    String label,
+    String hint, {
+    String initial = '',
+    String ok = 'Add',
+    int? maxLength,
+  }) {
+    final field = TextEditingController(text: initial);
     return showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -618,21 +720,22 @@ class _RulesScreenState extends State<RulesScreen> {
           controller: field,
           autofocus: true,
           autocorrect: false,
+          maxLength: maxLength,
           decoration: InputDecoration(labelText: label, hintText: hint, border: const OutlineInputBorder()),
           onSubmitted: (v) => Navigator.of(ctx).pop(v),
         ),
         actions: [
           TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.of(ctx).pop(field.text), child: const Text('Add')),
+          FilledButton(onPressed: () => Navigator.of(ctx).pop(field.text), child: Text(ok)),
         ],
       ),
     );
   }
 
   /// Steam games from the PC's list (and "All games"), apps the child's phone has reported
-  /// this week (`phone:<name>`, limited on the phone by Hearth Kid); anything else by its
-  /// desktop app ID.
-  /// ponytail: typed desktop app ID; a list of the PC's installed apps would be friendlier.
+  /// this week (`phone:<name>`, limited on the phone by Hearth Kid), and the desktop apps on
+  /// the PC (asked for now; they arrive while the list is open). Anything else, or with an
+  /// older PC, by its desktop app ID.
   Future<void> _addApp(Hub? h, rust.Rules r) async {
     final taken = {...r.apps.map((a) => a.app), ...r.allowed};
     final phone = [
@@ -644,26 +747,55 @@ class _RulesScreenState extends State<RulesScreen> {
       for (final g in r.games) (g.id, g.name),
       ...phone,
     ].where((g) => !taken.contains(g.$1)).toList();
+    final asks = h != null && h.rules.isNotEmpty && h.pcProto >= 12;
+    if (asks) {
+      h.requestApps(r.user).catchError((Object e) => debugPrint('hearth: app list not asked for: $e'));
+    }
     String? id;
-    if (games.isNotEmpty) {
+    if (games.isNotEmpty || asks) {
       id = await showModalBottomSheet<String>(
         context: context,
+        isScrollControlled: true,
         builder: (ctx) => SafeArea(
-          child: ListView(
-            shrinkWrap: true,
-            children: [
-              for (final g in games)
-                ListTile(
-                  leading: Icon(g.$1.startsWith('phone:') ? Icons.phone_android : Icons.sports_esports_outlined),
-                  title: Text(g.$2),
-                  onTap: () => Navigator.of(ctx).pop(g.$1),
-                ),
-              ListTile(
-                leading: const Icon(Icons.edit_outlined),
-                title: const Text('Another app…'),
-                onTap: () => Navigator.of(ctx).pop(''),
-              ),
-            ],
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.75),
+            child: ListenableBuilder(
+              listenable: h ?? ValueNotifier(0),
+              builder: (ctx, _) {
+                final desktop = [
+                  for (final g in h?.installed[r.user] ?? const <rust.Game>[])
+                    if (!taken.contains(g.id)) (g.id, g.name),
+                ];
+                return ListView(
+                  shrinkWrap: true,
+                  children: [
+                    for (final g in games)
+                      ListTile(
+                        leading: Icon(g.$1.startsWith('phone:') ? Icons.phone_android : Icons.sports_esports_outlined),
+                        title: Text(g.$2),
+                        onTap: () => Navigator.of(ctx).pop(g.$1),
+                      ),
+                    for (final g in desktop)
+                      ListTile(
+                        leading: const Icon(Icons.apps_outlined),
+                        title: Text(g.$2),
+                        subtitle: Text(g.$1, style: body(12, color: C.muted)),
+                        onTap: () => Navigator.of(ctx).pop(g.$1),
+                      ),
+                    if (asks && !h.installedDone.contains(r.user))
+                      const ListTile(
+                        leading: SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2)),
+                        title: Text('Asking the PC for its apps…'),
+                      ),
+                    ListTile(
+                      leading: const Icon(Icons.edit_outlined),
+                      title: const Text('Another app…'),
+                      onTap: () => Navigator.of(ctx).pop(''),
+                    ),
+                  ],
+                );
+              },
+            ),
           ),
         ),
       );

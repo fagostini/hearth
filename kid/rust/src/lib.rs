@@ -53,7 +53,13 @@ pub extern "system" fn Java_org_hearth_kid_Native_report<'a>(env: EnvUnowned<'a>
 pub extern "system" fn Java_org_hearth_kid_Native_rules<'a>(env: EnvUnowned<'a>, _: JClass<'a>, dir: JString<'a>) -> JString<'a> {
     let dir = dir.to_string();
     answer(env, || {
-        let got: Vec<Body> = client::poll(&Path::new(&dir).join(FILE), None)?;
+        let file = Path::new(&dir).join(FILE);
+        let got: Vec<Body> = client::poll(&file, None)?;
+        let got: Vec<Body> = got.into_iter().filter_map(|b| hearth_core::join(&dir, b)).collect();
+        // The PC changed topic (a phone was unpaired): follow it.
+        for b in &got {
+            hearth_core::follow_topic(&file, None, b);
+        }
         let newest = got.into_iter().rev().find_map(|b| match b {
             Body::KidRules { rules } => Some(rules),
             _ => None,

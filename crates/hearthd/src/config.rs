@@ -102,12 +102,13 @@ impl ChildRule {
 
 impl ChildRule {
     /// First-run import into the app's model: one limit and window for school days
-    /// (Mon-Fri, taken from Monday) and one for weekends (from Saturday).
-    /// ponytail: other per-day TOML overrides are dropped; add per-day rules to the app
-    /// model if parents ask for them.
+    /// (Mon-Fri, taken from Monday) and one for weekends (from Saturday), plus a rule per
+    /// weekday when the TOML's overrides don't fit that.
     pub fn to_rules(&self) -> anyhow::Result<hearth_core::Rules> {
         let d = self.days()?;
         let win = |w: Option<Window>| w.map(|(a, b)| format!("{}-{}", a.format("%H:%M"), b.format("%H:%M")));
+        let per_day: Vec<_> = d.iter().map(|x| hearth_core::DayRule { minutes: x.minutes as u32, window: win(x.window) }).collect();
+        let plain = (0..7).all(|i| per_day[i] == per_day[if i < 5 { 0 } else { 5 }]);
         let mut apps: Vec<_> = self.apps.iter().map(|(a, m)| hearth_core::AppRule { app: a.clone(), minutes: *m as u32 }).collect();
         apps.sort_by(|a, b| a.app.cmp(&b.app));
         Ok(hearth_core::Rules {
@@ -124,6 +125,8 @@ impl ChildRule {
             teen: None,
             teen_from: None,
             web_off: None,
+            days: (!plain).then_some(per_day),
+            name: None,
         })
     }
 }
@@ -151,10 +154,21 @@ pub fn days_from(r: &hearth_core::Rules) -> anyhow::Result<[Day; 7]> {
             ensure!(hearth_core::CATEGORIES.contains(&c.as_str()), "no list called {c:?}");
         }
     }
-    let s = Day { minutes: r.school_minutes as u64, window: school };
+    if let Some(n) = &r.name {
+        ensure!(n.chars().count() <= 40 && !n.chars().any(char::is_control), "a name is at most 40 characters");
+    }
     let w = || Day { minutes: r.weekend_minutes as u64, window: weekend };
-    let sd = || Day { minutes: s.minutes, window: s.window };
-    Ok([sd(), sd(), sd(), sd(), sd(), w(), w()])
+    let sd = || Day { minutes: r.school_minutes as u64, window: school };
+    let mut out = [sd(), sd(), sd(), sd(), sd(), w(), w()];
+    // A rule per weekday replaces those (an empty list: none).
+    if let Some(days) = r.days.as_deref().filter(|d| !d.is_empty()) {
+        ensure!(days.len() == 7, "per-day rules need all seven days");
+        for (o, d) in out.iter_mut().zip(days) {
+            ensure!(d.minutes <= 1440, "a day has only 24 hours");
+            *o = Day { minutes: d.minutes as u64, window: d.window.as_deref().map(parse_window).transpose()? };
+        }
+    }
+    Ok(out)
 }
 
 fn default_grace() -> u64 {
@@ -223,7 +237,24 @@ mod tests {
         assert_eq!((r.school_minutes, r.weekend_minutes), (60, 180));
         assert_eq!((r.school_window.as_deref(), r.weekend_window.as_deref()), (Some("07:00-20:00"), Some("08:00-21:30")));
         let d = days_from(&r).unwrap();
-        assert_eq!((d[4].minutes, d[6].minutes), (60, 180));
+        assert_eq!((d[4].minutes, d[5].minutes, d[6].minutes), (60, 180, 60), "only Saturday was overridden: Sunday keeps its own");
+        assert!(r.days.is_some());
+        let plain: Config = toml::from_str("[[child]]\nuser = \"a\"\ndaily_minutes = 60\n[child.weekday.sat]\ndaily_minutes = 90\n[child.weekday.sun]\ndaily_minutes = 90\n").unwrap();
+        assert_eq!(plain.child[0].to_rules().unwrap().days, None, "school days and weekends: no per-day rules");
+
+        // A Wednesday of its own survives the import as per-day rules, and is what applies.
+        let c: Config = toml::from_str("[[child]]\nuser = \"a\"\ndaily_minutes = 60\n[child.weekday.wed]\ndaily_minutes = 20\nallowed = \"15:00-16:00\"\n").unwrap();
+        let r = c.child[0].to_rules().unwrap();
+        let d = days_from(&r).unwrap();
+        assert_eq!((d[1].minutes, d[2].minutes, d[2].window), (60, 20, Some((t("15:00"), t("16:00")))));
+        let mut short = r.clone();
+        short.days.as_mut().unwrap().pop();
+        assert!(days_from(&short).is_err());
+        let mut late = r.clone();
+        late.days.as_mut().unwrap()[0].window = Some("22:00-06:00".into());
+        assert!(days_from(&late).is_err());
+        assert!(days_from(&hearth_core::Rules { days: Some(vec![]), ..r.clone() }).is_ok(), "empty: switched off");
+        assert!(days_from(&hearth_core::Rules { name: Some("x".repeat(41)), ..r }).is_err());
     }
 
     #[test]

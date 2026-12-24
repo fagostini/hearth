@@ -41,4 +41,21 @@ void main() {
       await expectLater(find.byType(MaterialApp), matchesGoldenFile('goldens/$name.png'));
     });
   }
+
+  testWidgets('rules per weekday', (tester) async {
+    tester.view.physicalSize = const Size(1170, 2532);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(const HearthApp(home: Shell(initialTab: 2)));
+    await tester.tap(find.text('Different each day'));
+    await tester.pump();
+    // Each day starts from what school days and weekends had: Mon-Fri 2 h, Sat-Sun 3 h.
+    expect(find.text('Monday'), findsOneWidget); // its allowed hours are further down the list
+    expect(find.text('School days'), findsNothing);
+    expect(find.text('2 h'), findsNWidgets(5));
+    await tester.tap(find.byTooltip('15 minutes less, Wednesday'));
+    await tester.pump();
+    expect(find.text('1 h 45 m'), findsOneWidget);
+    expect(find.text('2 h'), findsNWidgets(4));
+  });
 }

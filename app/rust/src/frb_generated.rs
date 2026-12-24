@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -941103510;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -872613055;
 
 // Section: executor
 
@@ -471,6 +471,44 @@ fn wire__crate__api__poll_impl(
         },
     )
 }
+fn wire__crate__api__request_apps_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "request_apps",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_state_path = <String>::sse_decode(&mut deserializer);
+            let api_state_key = <Vec<u8>>::sse_decode(&mut deserializer);
+            let api_user = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || {
+                        let output_ok =
+                            crate::api::request_apps(api_state_path, api_state_key, api_user)?;
+                        std::result::Result::Ok(output_ok)
+                    })(),
+                )
+            }
+        },
+    )
+}
 fn wire__crate__api__request_audit_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -838,6 +876,18 @@ impl SseDecode for crate::api::ChildHistory {
     }
 }
 
+impl SseDecode for crate::api::DayRule {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_minutes = <u32>::sse_decode(deserializer);
+        let mut var_window = <Option<String>>::sse_decode(deserializer);
+        return crate::api::DayRule {
+            minutes: var_minutes,
+            window: var_window,
+        };
+    }
+}
+
 impl SseDecode for crate::api::DayUse {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -958,6 +1008,18 @@ impl SseDecode for Vec<crate::api::ChildHistory> {
         let mut ans_ = Vec::with_capacity(len_ as usize);
         for idx_ in 0..len_ {
             ans_.push(<crate::api::ChildHistory>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::DayRule> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::DayRule>::sse_decode(deserializer));
         }
         return ans_;
     }
@@ -1093,6 +1155,18 @@ impl SseDecode for crate::api::Msg {
                 };
             }
             7 => {
+                let mut var_user = <String>::sse_decode(deserializer);
+                let mut var_part_ = <u16>::sse_decode(deserializer);
+                let mut var_more = <bool>::sse_decode(deserializer);
+                let mut var_apps = <Vec<crate::api::Game>>::sse_decode(deserializer);
+                return crate::api::Msg::Apps {
+                    user: var_user,
+                    part: var_part_,
+                    more: var_more,
+                    apps: var_apps,
+                };
+            }
+            8 => {
                 let mut var_proto = <u16>::sse_decode(deserializer);
                 let mut var_caps = <Vec<String>>::sse_decode(deserializer);
                 return crate::api::Msg::Hello {
@@ -1100,7 +1174,7 @@ impl SseDecode for crate::api::Msg {
                     caps: var_caps,
                 };
             }
-            8 => {
+            9 => {
                 let mut var_id = <String>::sse_decode(deserializer);
                 let mut var_v = <u16>::sse_decode(deserializer);
                 let mut var_payload = <String>::sse_decode(deserializer);
@@ -1110,10 +1184,10 @@ impl SseDecode for crate::api::Msg {
                     payload: var_payload,
                 };
             }
-            9 => {
+            10 => {
                 return crate::api::Msg::Online;
             }
-            10 => {
+            11 => {
                 let mut var_text = <String>::sse_decode(deserializer);
                 return crate::api::Msg::Problem { text: var_text };
             }
@@ -1173,6 +1247,8 @@ impl SseDecode for crate::api::Rules {
         let mut var_teen = <bool>::sse_decode(deserializer);
         let mut var_teenFrom = <String>::sse_decode(deserializer);
         let mut var_webOff = <Option<crate::api::WebRule>>::sse_decode(deserializer);
+        let mut var_days = <Vec<crate::api::DayRule>>::sse_decode(deserializer);
+        let mut var_name = <String>::sse_decode(deserializer);
         return crate::api::Rules {
             user: var_user,
             school_minutes: var_schoolMinutes,
@@ -1187,6 +1263,8 @@ impl SseDecode for crate::api::Rules {
             teen: var_teen,
             teen_from: var_teenFrom,
             web_off: var_webOff,
+            days: var_days,
+            name: var_name,
         };
     }
 }
@@ -1261,13 +1339,14 @@ fn pde_ffi_dispatcher_primary_impl(
         9 => wire__crate__api__open_push_impl(port, ptr, rust_vec_len, data_len),
         10 => wire__crate__api__pair_impl(port, ptr, rust_vec_len, data_len),
         11 => wire__crate__api__poll_impl(port, ptr, rust_vec_len, data_len),
-        12 => wire__crate__api__request_audit_impl(port, ptr, rust_vec_len, data_len),
-        13 => wire__crate__api__request_history_impl(port, ptr, rust_vec_len, data_len),
-        14 => wire__crate__api__request_rules_impl(port, ptr, rust_vec_len, data_len),
-        15 => wire__crate__api__request_status_impl(port, ptr, rust_vec_len, data_len),
-        16 => wire__crate__api__send_module_impl(port, ptr, rust_vec_len, data_len),
-        17 => wire__crate__api__set_push_impl(port, ptr, rust_vec_len, data_len),
-        18 => wire__crate__api__set_rules_impl(port, ptr, rust_vec_len, data_len),
+        12 => wire__crate__api__request_apps_impl(port, ptr, rust_vec_len, data_len),
+        13 => wire__crate__api__request_audit_impl(port, ptr, rust_vec_len, data_len),
+        14 => wire__crate__api__request_history_impl(port, ptr, rust_vec_len, data_len),
+        15 => wire__crate__api__request_rules_impl(port, ptr, rust_vec_len, data_len),
+        16 => wire__crate__api__request_status_impl(port, ptr, rust_vec_len, data_len),
+        17 => wire__crate__api__send_module_impl(port, ptr, rust_vec_len, data_len),
+        18 => wire__crate__api__set_push_impl(port, ptr, rust_vec_len, data_len),
+        19 => wire__crate__api__set_rules_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -1372,6 +1451,22 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::ChildHistory> for crate::api:
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::DayRule {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.minutes.into_into_dart().into_dart(),
+            self.window.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::DayRule {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::DayRule> for crate::api::DayRule {
+    fn into_into_dart(self) -> crate::api::DayRule {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::DayUse {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -1472,22 +1567,35 @@ impl flutter_rust_bridge::IntoDart for crate::api::Msg {
                 fresh.into_into_dart().into_dart(),
             ]
             .into_dart(),
-            crate::api::Msg::Hello { proto, caps } => [
+            crate::api::Msg::Apps {
+                user,
+                part,
+                more,
+                apps,
+            } => [
                 7.into_dart(),
+                user.into_into_dart().into_dart(),
+                part.into_into_dart().into_dart(),
+                more.into_into_dart().into_dart(),
+                apps.into_into_dart().into_dart(),
+            ]
+            .into_dart(),
+            crate::api::Msg::Hello { proto, caps } => [
+                8.into_dart(),
                 proto.into_into_dart().into_dart(),
                 caps.into_into_dart().into_dart(),
             ]
             .into_dart(),
             crate::api::Msg::Module { id, v, payload } => [
-                8.into_dart(),
+                9.into_dart(),
                 id.into_into_dart().into_dart(),
                 v.into_into_dart().into_dart(),
                 payload.into_into_dart().into_dart(),
             ]
             .into_dart(),
-            crate::api::Msg::Online => [9.into_dart()].into_dart(),
+            crate::api::Msg::Online => [10.into_dart()].into_dart(),
             crate::api::Msg::Problem { text } => {
-                [10.into_dart(), text.into_into_dart().into_dart()].into_dart()
+                [11.into_dart(), text.into_into_dart().into_dart()].into_dart()
             }
             _ => {
                 unimplemented!("");
@@ -1518,6 +1626,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::Rules {
             self.teen.into_into_dart().into_dart(),
             self.teen_from.into_into_dart().into_dart(),
             self.web_off.into_into_dart().into_dart(),
+            self.days.into_into_dart().into_dart(),
+            self.name.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -1620,6 +1730,14 @@ impl SseEncode for crate::api::ChildHistory {
     }
 }
 
+impl SseEncode for crate::api::DayRule {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <u32>::sse_encode(self.minutes, serializer);
+        <Option<String>>::sse_encode(self.window, serializer);
+    }
+}
+
 impl SseEncode for crate::api::DayUse {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -1708,6 +1826,16 @@ impl SseEncode for Vec<crate::api::ChildHistory> {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <crate::api::ChildHistory>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::DayRule> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::DayRule>::sse_encode(item, serializer);
         }
     }
 }
@@ -1815,22 +1943,34 @@ impl SseEncode for crate::api::Msg {
                 <Vec<crate::api::AuditItem>>::sse_encode(entries, serializer);
                 <bool>::sse_encode(fresh, serializer);
             }
-            crate::api::Msg::Hello { proto, caps } => {
+            crate::api::Msg::Apps {
+                user,
+                part,
+                more,
+                apps,
+            } => {
                 <i32>::sse_encode(7, serializer);
+                <String>::sse_encode(user, serializer);
+                <u16>::sse_encode(part, serializer);
+                <bool>::sse_encode(more, serializer);
+                <Vec<crate::api::Game>>::sse_encode(apps, serializer);
+            }
+            crate::api::Msg::Hello { proto, caps } => {
+                <i32>::sse_encode(8, serializer);
                 <u16>::sse_encode(proto, serializer);
                 <Vec<String>>::sse_encode(caps, serializer);
             }
             crate::api::Msg::Module { id, v, payload } => {
-                <i32>::sse_encode(8, serializer);
+                <i32>::sse_encode(9, serializer);
                 <String>::sse_encode(id, serializer);
                 <u16>::sse_encode(v, serializer);
                 <String>::sse_encode(payload, serializer);
             }
             crate::api::Msg::Online => {
-                <i32>::sse_encode(9, serializer);
+                <i32>::sse_encode(10, serializer);
             }
             crate::api::Msg::Problem { text } => {
-                <i32>::sse_encode(10, serializer);
+                <i32>::sse_encode(11, serializer);
                 <String>::sse_encode(text, serializer);
             }
             _ => {
@@ -1886,6 +2026,8 @@ impl SseEncode for crate::api::Rules {
         <bool>::sse_encode(self.teen, serializer);
         <String>::sse_encode(self.teen_from, serializer);
         <Option<crate::api::WebRule>>::sse_encode(self.web_off, serializer);
+        <Vec<crate::api::DayRule>>::sse_encode(self.days, serializer);
+        <String>::sse_encode(self.name, serializer);
     }
 }
 

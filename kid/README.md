@@ -29,6 +29,25 @@ The APK is `app/build/outputs/apk/debug/app-debug.apk` (`org.hearth.kid`, debug-
    every 30 minutes when online.
 4. `sudo hearthd phones` lists it as "… (mia's phone)"; `sudo hearthd unpair <key>` removes it.
 
+## Lock it down (optional)
+
+Without this, a child can switch app limits off in Accessibility or uninstall Hearth Kid; the
+parents get an alert, but nothing stops it. On a phone set up for the child, make Hearth Kid
+the device owner. Android only allows this before any account is added, so do it right after
+a factory reset: skip the Google sign-in, turn on USB debugging, install the APK, then
+
+```bash
+adb shell dpm set-device-owner org.hearth.kid/.Admin
+```
+
+From then on Hearth Kid can't be uninstalled, the phone can't boot into safe mode or get a
+second user, and with app limits switched off the apps that are blocked or out of time are
+suspended (greyed out) instead, re-checked at every report. Add accounts afterwards as usual.
+
+To undo it: turn on teen mode for the child in the parent app, wait for the next report, and
+press **Remove the device lock** in Hearth Kid. A factory reset also removes it (and the
+parents hear that the phone stopped reporting). Not tried on a real phone yet.
+
 ## Rules on the phone
 
 Set in the parent app, Rules, for that child:

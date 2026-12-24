@@ -369,11 +369,10 @@ impl Daemon {
                 r.broadcast_where(a, |h| h.proto >= 5); // older phones can't open it
             }
         }
-        if !reached.is_empty() || std::mem::take(&mut st.announce) {
-            if let Some(r) = self.relay.as_mut().filter(|r| r.paired() > 0) {
+        if (!reached.is_empty() || std::mem::take(&mut st.announce))
+            && let Some(r) = self.relay.as_mut().filter(|r| r.paired() > 0) {
                 r.broadcast(status_body(&self.children, &self.status)); // a child just hit a limit
             }
-        }
 
         // ponytail: no shutdown hook; a crash or stop loses at most one checkpoint (30 s).
         if now - st.last_save >= CHECKPOINT {

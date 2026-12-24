@@ -10,8 +10,9 @@ use serde::{Deserialize, Serialize};
 /// never sends Hello is version 1 and understands none of the variants added since).
 /// 2 = Hello, Module. 3 = Lock, Grant. 4 = Rules.allowed. 5 = Alert. 6 = WebRule.categories.
 /// 7 = allowlist mode (Rules.apps_only, WebRule.allow_only / allow). 8 = GetAudit, Audit.
-/// 9 = Steam games: "steam:<AppId>" and "games" app IDs, Rules.games.
-pub const PROTO: u16 = 11;
+/// 9 = Steam games: "steam:<AppId>" and "games" app IDs, Rules.games. 10 = teen mode.
+/// 11 = AI chat services. 12 = Rules.days / name, GetApps / Apps, Topic, Part.
+pub const PROTO: u16 = 12;
 
 /// Ready-made blocklists a WebRule can turn on, by name.
 pub const CATEGORIES: &[&str] = &["adult", "gambling", "social", "malware", "ai"];
@@ -84,11 +85,28 @@ pub struct Rules {
     /// itself (see `keep_unknown`); what a phone sends is ignored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub web_off: Option<WebRule>,
+    /// A rule per weekday, Monday first (protocol 12): seven entries replace the school
+    /// day / weekend fields above, which the phone still fills in (from Monday and Saturday)
+    /// for older peers. Empty: school days and weekends only. None: older phone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub days: Option<Vec<DayRule>>,
+    /// What the family calls the child ("Mia" for the account "mia2014"), the same on every
+    /// phone (protocol 12). "" = none. None: older phone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+/// One weekday's rule.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+pub struct DayRule {
+    pub minutes: u32,
+    /// "HH:MM-HH:MM", same day. None = any time.
+    pub window: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 pub struct Game {
-    /// "steam:<AppId>".
+    /// "steam:<AppId>", or a desktop app ID in `Body::Apps`.
     pub id: String,
     pub name: String,
 }
@@ -101,6 +119,14 @@ impl Rules {
         self.apps_only = self.apps_only.or(old.apps_only);
         self.teen = self.teen.or(old.teen);
         self.teen_from = self.teen_from.take().or_else(|| old.teen_from.clone());
+        self.name = self.name.take().or_else(|| old.name.clone());
+        // An older phone knows school days and weekends only. Unchanged there: the per-day
+        // rules stay. Changed there: that edit wins, or it would seem to do nothing.
+        let same = (self.school_minutes, self.weekend_minutes, &self.school_window, &self.weekend_window)
+            == (old.school_minutes, old.weekend_minutes, &old.school_window, &old.weekend_window);
+        if self.days.is_none() && same {
+            self.days = old.days.clone();
+        }
         if let Some(w) = self.web.as_mut() {
             let o = old.web.as_ref();
             w.categories = w.categories.take().or_else(|| o.and_then(|o| o.categories.clone()));
@@ -265,14 +291,137 @@ pub enum Body {
     /// PC -> child's phone: the rules that apply on that phone. Sent when its `version`
     /// differs from what the phone's last report said it has. Never sent to parents' phones.
     KidRules { rules: KidRules },
+    /// Protocol 12. PC -> phone: the relay topic changed (a phone was unpaired); listen and
+    /// send there from now on. Phone -> PC: "I'm there". A peer that never answers (older
+    /// app, a child's phone) is still served on the topic it has.
+    Topic { topic: String },
+    /// Phone -> PC (protocol 12): which desktop apps could `user` be limited in?
+    GetApps { user: String },
+    /// PC -> phone (protocol 12): the answer, in parts small enough for the relay (`part`
+    /// counts from 0; `more`: another follows). App ID and name, sorted by name.
+    Apps { user: String, part: u16, more: bool, apps: Vec<Game> },
+    /// Both ways (protocol 12): a slice of a message too long for the relay (see `parts`).
+    /// `id` names the whole message, `part` counts from 0, `of` is how many there are;
+    /// `data` is that slice of its JSON. An older peer ignores these, and so misses a
+    /// message it could never have received in one piece either.
+    Part { id: String, part: u16, of: u16, data: String },
     /// A variant this build doesn't know (sent by a newer peer). Ignore it.
     #[serde(other)]
     Unknown,
 }
 
+/// The relay (ntfy) takes 4096 bytes a message; longer ones become attachments nobody
+/// opens. A body whose JSON is at most this long fits once sealed (see the test).
+const WHOLE: usize = 2600;
+/// JSON-escaped bytes of the original in one `Part`.
+const SLICE: usize = 2400;
+/// The most parts a message may have (about 300 kB), and half-received messages kept.
+const MOST_PARTS: usize = 128;
+const KEPT: usize = 8;
+
+/// `body` as the messages to send: itself, or `Part`s when it's too long for the relay.
+pub fn parts(body: Body) -> Vec<Body> {
+    let json = serde_json::to_string(&body).unwrap_or_default();
+    if json.len() <= WHOLE {
+        return vec![body];
+    }
+    // Cut where the slice, escaped again inside the Part's JSON, stays within SLICE.
+    let (mut slices, mut room) = (vec![String::new()], SLICE);
+    for c in json.chars() {
+        let cost = match c {
+            '"' | '\\' => 2,
+            c if c.is_control() => 6,
+            c => c.len_utf8(),
+        };
+        if cost > room {
+            slices.push(String::new());
+            room = SLICE;
+        }
+        room -= cost;
+        slices.last_mut().expect("never empty").push(c);
+    }
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    json.hash(&mut h);
+    let (id, of) = (format!("{:016x}", h.finish()), slices.len() as u16);
+    slices.into_iter().enumerate().map(|(i, data)| Body::Part { id: id.clone(), part: i as u16, of, data }).collect()
+}
+
+/// Half-received messages: (sender, id, slices so far).
+type Halves = Vec<(String, String, Vec<Option<String>>)>;
+static HALVES: std::sync::Mutex<Halves> = std::sync::Mutex::new(Vec::new());
+
+/// The other end of `parts`, for every opened message from `from`: the message itself,
+/// the whole message once its last `Part` is in (in any order), or None while parts are
+/// missing. Parts come sealed like everything else, so only a paired peer can send them.
+pub fn join(from: &str, body: Body) -> Option<Body> {
+    let Body::Part { id, part, of, data } = body else { return Some(body) };
+    let (part, of) = (part as usize, of as usize);
+    if of == 0 || of > MOST_PARTS || part >= of || data.len() > SLICE {
+        return None;
+    }
+    let mut all = HALVES.lock().unwrap();
+    let i = match all.iter().position(|(f, d, got)| f == from && *d == id && got.len() == of) {
+        Some(i) => i,
+        None => {
+            if all.len() >= KEPT {
+                all.remove(0); // the oldest never finished
+            }
+            all.push((from.to_string(), id, vec![None; of]));
+            all.len() - 1
+        }
+    };
+    all[i].2[part] = Some(data);
+    if all[i].2.iter().any(Option::is_none) {
+        return None;
+    }
+    let json: String = all.remove(i).2.into_iter().flatten().collect();
+    // Never a Part inside a Part.
+    serde_json::from_str(&json).ok().filter(|b| !matches!(b, Body::Part { .. }))
+}
+
+/// For the phone apps, on every message from the PC: when it says the topic changed, move
+/// there and tell the PC so. True if `body` was that message.
+#[cfg(feature = "client")]
+pub fn follow_topic(path: &std::path::Path, key: Option<&client::StateKey>, body: &Body) -> bool {
+    let Body::Topic { topic } = body else { return false };
+    // An odd name is refused; a failed answer is made up for at the next Hello or report.
+    if client::set_topic(path, key, topic).is_ok() {
+        let _ = client::send(path, key, Body::Topic { topic: topic.clone() });
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_messages_in_parts() {
+        let (pc, phone, mut pc_peer, mut phone_peer) = paired();
+        // The longest rules the PC accepts, full of characters that grow when escaped.
+        let web = WebRule { block: (0..2000).map(|i| format!("site-{i}.example.com")).collect(), ..Default::default() };
+        let big = Body::Rules { children: vec![Rules { user: "mia".into(), name: Some("\"\\\u{1}é".repeat(10)), web: Some(web), ..Default::default() }] };
+        let sent = parts(big.clone());
+        assert!(sent.len() > 10 && sent.len() <= MOST_PARTS);
+        // Every part fits the relay once sealed, and so does the longest unsplit message.
+        let unsplit = Body::Notice { text: "\"".repeat((WHOLE - 30) / 2) };
+        assert_eq!(parts(unsplit.clone()), vec![unsplit.clone()]);
+        for b in sent.iter().chain([&unsplit]) {
+            let wire = Channel::new(&pc, &mut pc_peer).unwrap().seal(b.clone(), 1).unwrap();
+            assert!(wire.len() <= 4096, "{} bytes", wire.len());
+            assert_eq!(&Channel::new(&phone, &mut phone_peer).unwrap().open::<Body>(&wire).unwrap(), b);
+        }
+        // Whole again in any order, once; a short message passes straight through.
+        let mut got: Vec<Body> = sent.iter().rev().filter_map(|b| join("pc", b.clone())).collect();
+        assert_eq!(got.pop(), Some(big));
+        assert!(got.is_empty());
+        assert_eq!(join("pc", Body::GetRules), Some(Body::GetRules));
+        // Nonsense is dropped: a part past the end, and parts from another sender don't mix.
+        assert_eq!(join("pc", Body::Part { id: "x".into(), part: 2, of: 2, data: String::new() }), None);
+        assert_eq!(join("a", sent[0].clone()), None);
+        assert!(sent[1..].iter().all(|b| join("b", b.clone()).is_none()));
+    }
 
     fn paired() -> (Identity, Identity, Peer, Peer) {
         let (pc, phone) = (Identity::generate(), Identity::generate());
@@ -306,6 +455,8 @@ mod tests {
             teen: Some(true),
             teen_from: Some("2027-09".into()),
             web_off: None,
+            days: Some(vec![DayRule { minutes: 30, window: Some("16:00-18:00".into()) }; 7]),
+            name: Some("Mia".into()),
         };
         let wire = Channel::new(&phone, &mut phone_peer).unwrap().seal(Body::SetRules { rules: rules.clone() }, 1).unwrap();
         assert_eq!(Channel::new(&pc, &mut pc_peer).unwrap().open::<Body>(&wire).unwrap(), Body::SetRules { rules });
@@ -333,6 +484,24 @@ mod tests {
         let w = from_old.web.unwrap();
         assert_eq!((w.allow_only, w.allow.as_deref()), (Some(true), Some(&["pbskids.org".to_string()][..])));
         assert!(w.safesearch, "what the older phone did send stays");
+    }
+
+    #[test]
+    fn per_day_rules_and_older_phones() {
+        let days = Some(vec![DayRule { minutes: 45, window: None }; 7]);
+        let pc = Rules { user: "mia".into(), school_minutes: 45, weekend_minutes: 45, days: days.clone(), name: Some("Mia".into()), ..Default::default() };
+        // An older phone saves something else: per-day rules and the name stay.
+        let mut other = Rules { teen: Some(true), days: None, name: None, ..pc.clone() };
+        other.keep_unknown(&pc);
+        assert_eq!((other.days, other.name.as_deref()), (days, Some("Mia")));
+        // It changes the school-day minutes: that has to take effect, so per-day rules go.
+        let mut edit = Rules { school_minutes: 60, days: None, name: None, ..pc.clone() };
+        edit.keep_unknown(&pc);
+        assert_eq!(edit.days, None);
+        // A current phone switching per-day rules off sends an empty list, which is kept.
+        let mut off = Rules { days: Some(vec![]), ..pc.clone() };
+        off.keep_unknown(&pc);
+        assert_eq!(off.days, Some(vec![]));
     }
 
     #[test]
