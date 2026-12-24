@@ -85,7 +85,7 @@ See [docs/testing-todo.md](docs/testing-todo.md) for the full list. From this fi
 
 ## Known limits
 - [ ] Home network module: a device with its own DNS server, or using IPv6 DNS, gets around it. A PC that only answers DNS can't stop that; the README says what to block on the router. Closing it in Hearth means the PC (or a Pi) becoming the network's gateway.
-- [ ] Rules go one relay message per child, so the number of children no longer matters. One child with a very long block list or Steam library can still pass ntfy's 4096 bytes (`hearthd` logs a warning; the phone gets nothing). Split those lists off like `Apps` if it turns up.
+- [ ] Messages longer than ntfy's 4096 bytes go in parts (protocol 12, both ways). A phone or PC older than that still never gets them: one child's rules with a block list of roughly 100 sites or more, or a large Steam library.
 - [ ] A text console (Ctrl+Alt+F3) gives a locked-down child a shell: time counts and the web filter applies there, app limits don't.
 
 ## Later (deliberate shortcuts, upgrade when needed)

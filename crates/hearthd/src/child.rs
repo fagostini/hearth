@@ -195,9 +195,8 @@ pub fn kid_rules(c: &Child) -> hearth_core::KidRules {
 
 /// Today's status of every child, for the parent's phone.
 /// Every child's rules for the phones, with their installed Steam games to pick from.
-/// One message per child: the relay takes 4096 bytes a message, and phones merge by user.
-/// ponytail: one child with a very long block list or Steam library can still be too big
-/// (the relay logs a warning); split the lists off like `Apps` if that turns up.
+/// One message per child (phones merge by user): most then fit the relay's 4096 bytes
+/// whole, which phones before protocol 12 need; longer ones go in parts.
 pub fn rules_bodies(children: &[Child]) -> Vec<hearth_core::Body> {
     let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
     let one = |c: &Child| {
@@ -376,7 +375,7 @@ mod tests {
             goal: None,
             goal_told: false,
         };
-        // One relay message per child (4096 bytes each), and still an answer with none.
+        // One relay message per child, and still an answer with none.
         let per_child = super::rules_bodies(&[kid("mia"), kid("leo")]);
         assert_eq!(per_child.len(), 2);
         assert!(per_child.iter().all(|b| matches!(b, hearth_core::Body::Rules { children } if children.len() == 1)));

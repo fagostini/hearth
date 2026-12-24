@@ -246,7 +246,9 @@ pub fn request_rules(state_path: String, state_key: Vec<u8>) -> anyhow::Result<(
 }
 
 pub fn set_rules(state_path: String, state_key: Vec<u8>, rules: Rules) -> anyhow::Result<()> {
-    client::send(Path::new(&state_path), Some(&key(&state_key)?), Body::SetRules { rules: rules.into() })
+    // A long block list doesn't fit one relay message.
+    let k = key(&state_key)?;
+    hearth_core::parts(Body::SetRules { rules: rules.into() }).into_iter().try_for_each(|b| client::send(Path::new(&state_path), Some(&k), b))
 }
 
 /// Lock a child for the rest of today, or lift that lock (protocol 3).
@@ -324,6 +326,7 @@ fn listen_on(state_path: String, k: client::StateKey, sink: StreamSink<Msg>) -> 
         Path::new(&state_path),
         Some(&k),
         |body| {
+            let Some(body) = hearth_core::join(&state_path, body) else { return true };
             // The PC changed topic (a phone was unpaired): follow it, nothing to show.
             if hearth_core::follow_topic(Path::new(&state_path), Some(&k), &body) {
                 return true;
@@ -387,6 +390,7 @@ pub fn set_push(state_path: String, state_key: Vec<u8>, endpoint: Option<String>
 pub fn open_push(state_path: String, state_key: Vec<u8>, payload: Vec<u8>) -> anyhow::Result<Option<Msg>> {
     let k = key(&state_key)?;
     let body = client::open_push(Path::new(&state_path), Some(&k), &payload)?;
+    let Some(body) = hearth_core::join(&state_path, body) else { return Ok(None) };
     hearth_core::follow_topic(Path::new(&state_path), Some(&k), &body);
     Ok(to_msg(body))
 }
@@ -395,6 +399,7 @@ pub fn open_push(state_path: String, state_key: Vec<u8>, payload: Vec<u8>) -> an
 pub fn poll(state_path: String, state_key: Vec<u8>) -> anyhow::Result<Vec<Msg>> {
     let k = key(&state_key)?;
     let bodies: Vec<Body> = client::poll(Path::new(&state_path), Some(&k))?;
+    let bodies: Vec<Body> = bodies.into_iter().filter_map(|b| hearth_core::join(&state_path, b)).collect();
     for b in &bodies {
         hearth_core::follow_topic(Path::new(&state_path), Some(&k), b);
     }

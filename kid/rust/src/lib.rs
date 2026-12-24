@@ -55,6 +55,7 @@ pub extern "system" fn Java_org_hearth_kid_Native_rules<'a>(env: EnvUnowned<'a>,
     answer(env, || {
         let file = Path::new(&dir).join(FILE);
         let got: Vec<Body> = client::poll(&file, None)?;
+        let got: Vec<Body> = got.into_iter().filter_map(|b| hearth_core::join(&dir, b)).collect();
         // The PC changed topic (a phone was unpaired): follow it.
         for b in &got {
             hearth_core::follow_topic(&file, None, b);

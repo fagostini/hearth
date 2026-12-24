@@ -306,6 +306,12 @@ impl Relay {
     }
 
     fn seal_kid(&mut self, to: &str, body: Body) {
+        for b in hearth_core::parts(body) {
+            self.seal_kid_one(to, b);
+        }
+    }
+
+    fn seal_kid_one(&mut self, to: &str, body: Body) {
         let topic = self.topic_for(to);
         let Some(k) = self.kids.iter_mut().find(|k| k.peer.public == to) else { return };
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
@@ -318,7 +324,15 @@ impl Relay {
         }
     }
 
+    /// In parts when it's too long for the relay (phones before protocol 12 ignore those:
+    /// they never got such a message whole either).
     fn seal_and_send(&mut self, i: usize, body: &Body) {
+        for b in hearth_core::parts(body.clone()) {
+            self.seal_one(i, &b);
+        }
+    }
+
+    fn seal_one(&mut self, i: usize, body: &Body) {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
         match Channel::new(&self.identity, &mut self.peers[i]).and_then(|mut c| c.seal(body.clone(), now)) {
             Ok(env) => {
@@ -426,6 +440,11 @@ impl Relay {
             // Only for real messages: anyone can post junk "from" a phone's public key.
             let _ = self.save();
         }
+        // A long message comes in parts: nothing to do until the last is in.
+        let res = match res {
+            Ok(b) => Ok(hearth_core::join(&from, b)?),
+            e => e,
+        };
         match res {
             Ok(Body::SetPush { endpoint }) => {
                 match endpoint.filter(|e| push_endpoint_ok(e)) {
@@ -546,13 +565,7 @@ fn post(url: String, body: String) {
     });
 }
 
-/// What ntfy takes as one message; anything longer becomes an attachment no phone opens.
-const RELAY_MAX: usize = 4096;
-
 fn publish(url: &str, topic: &str, body: String) {
-    if body.len() > RELAY_MAX {
-        warn!(bytes = body.len(), "message too long for the relay: the phone won't get it");
-    }
     let u = format!("{url}/{topic}");
     std::thread::spawn(move || {
         if let Err(e) = ureq::post(&u).config().timeout_global(Some(Duration::from_secs(15))).build().send(body) {
