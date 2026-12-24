@@ -58,6 +58,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ChildHistory dco_decode_child_history(dynamic raw);
 
   @protected
+  DayRule dco_decode_day_rule(dynamic raw);
+
+  @protected
   DayUse dco_decode_day_use(dynamic raw);
 
   @protected
@@ -83,6 +86,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ChildHistory> dco_decode_list_child_history(dynamic raw);
+
+  @protected
+  List<DayRule> dco_decode_list_day_rule(dynamic raw);
 
   @protected
   List<DayUse> dco_decode_list_day_use(dynamic raw);
@@ -174,6 +180,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ChildHistory sse_decode_child_history(SseDeserializer deserializer);
 
   @protected
+  DayRule sse_decode_day_rule(SseDeserializer deserializer);
+
+  @protected
   DayUse sse_decode_day_use(SseDeserializer deserializer);
 
   @protected
@@ -201,6 +210,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<ChildHistory> sse_decode_list_child_history(
     SseDeserializer deserializer,
   );
+
+  @protected
+  List<DayRule> sse_decode_list_day_rule(SseDeserializer deserializer);
 
   @protected
   List<DayUse> sse_decode_list_day_use(SseDeserializer deserializer);
@@ -299,6 +311,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_child_history(ChildHistory self, SseSerializer serializer);
 
   @protected
+  void sse_encode_day_rule(DayRule self, SseSerializer serializer);
+
+  @protected
   void sse_encode_day_use(DayUse self, SseSerializer serializer);
 
   @protected
@@ -330,6 +345,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     List<ChildHistory> self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_list_day_rule(List<DayRule> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_day_use(List<DayUse> self, SseSerializer serializer);

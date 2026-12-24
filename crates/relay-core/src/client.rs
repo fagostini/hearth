@@ -199,6 +199,17 @@ pub fn send<B: Serialize>(path: &Path, key: Option<&StateKey>, body: B) -> Resul
     Ok(())
 }
 
+/// The PC moved to another topic (it does when a phone is unpaired): send and listen there
+/// from now on. A running `listen` follows at its next message.
+pub fn set_topic(path: &Path, key: Option<&StateKey>, topic: &str) -> Result<()> {
+    let ok = (8..=64).contains(&topic.len()) && topic.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    anyhow::ensure!(ok, "not a topic name");
+    let _g = LOCK.lock().unwrap();
+    let (mut st, _) = load(path, key)?;
+    st.topic = topic.to_string();
+    save(path, &st, key)
+}
+
 /// Open one envelope that arrived by push (the app was woken while closed). Same checks
 /// as the live listener: only from the paired PC, addressed to us, newer than the last.
 pub fn open_push<B: DeserializeOwned>(path: &Path, key: Option<&StateKey>, payload: &[u8]) -> Result<B> {
@@ -265,7 +276,7 @@ pub fn listen<B: DeserializeOwned>(path: &Path, key: Option<&StateKey>, mut on_m
         g
     };
     let live = || NEWEST.lock().unwrap().iter().any(|(p, g)| p == path && *g == me);
-    let (relay, topic, mut since) = {
+    let (relay, mut topic, mut since) = {
         let (st, _) = load(path, key)?;
         (st.relay, st.topic, st.since)
     };
@@ -296,6 +307,13 @@ pub fn listen<B: DeserializeOwned>(path: &Path, key: Option<&StateKey>, mut on_m
                         if !on_message(body) {
                             return Ok(());
                         }
+                        // `on_message` may have moved us (set_topic): reconnect there.
+                        let now = load(path, key)?.0.topic;
+                        if now != topic {
+                            topic = now;
+                            backoff = 0;
+                            break;
+                        }
                     }
                 }
             }
@@ -306,7 +324,7 @@ pub fn listen<B: DeserializeOwned>(path: &Path, key: Option<&StateKey>, mut on_m
             }
         }
         std::thread::sleep(Duration::from_secs(backoff));
-        backoff = (backoff * 2).min(60);
+        backoff = (backoff * 2).clamp(1, 60);
     }
 }
 
@@ -318,6 +336,17 @@ mod tests {
     fn daily_limit_said_plainly() {
         assert!(format!("{:#}", relay_err(ureq::Error::StatusCode(429))).contains("daily message limit"));
         assert!(format!("{:#}", relay_err(ureq::Error::StatusCode(502))).starts_with("can't reach the relay"));
+    }
+
+    #[test]
+    fn topic_change() {
+        let path = std::env::temp_dir().join(format!("relay-topic-{}.json", std::process::id()));
+        let st = State { since: None, key: B64.encode([1u8; 32]), relay: "https://r".into(), topic: "hearth-old-topic".into(), pc: Peer { public: "p".into(), name: "PC".into(), sent: 0, received: 0, seen: 0 } };
+        save(&path, &st, None).unwrap();
+        assert!(set_topic(&path, None, "x/../y").is_err() && set_topic(&path, None, "short").is_err());
+        set_topic(&path, None, "hearth-New_topic-1").unwrap();
+        assert_eq!(load(&path, None).unwrap().0.topic, "hearth-New_topic-1");
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

@@ -30,6 +30,10 @@ struct State {
     /// the only thing they may send is their own usage.
     #[serde(default)]
     kids: Vec<Kid>,
+    /// Phone public key -> the topic it is still on, after `topic` changed (a phone was
+    /// unpaired) and until it says it moved. A phone that never does (older app) stays here.
+    #[serde(default)]
+    old: std::collections::HashMap<String, String>,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -86,6 +90,9 @@ pub struct Relay {
     push: std::collections::HashMap<String, String>,
     caps: std::collections::HashMap<String, Hello>,
     kids: Vec<Kid>,
+    old: std::collections::HashMap<String, String>,
+    /// The topics to listen on, comma-separated, for the subscriber thread.
+    sub: std::sync::Arc<std::sync::Mutex<String>>,
     /// The open pairing code, when it was made, and the child it's for (None: a parent).
     offer: Option<(PairOffer, Instant, Option<String>)>,
 }
@@ -100,28 +107,29 @@ fn b64(b: &[u8]) -> String {
 
 impl Relay {
     pub fn open(url: &str, path: &Path) -> Result<Self> {
-        let (identity, topic, peers, push, caps, kids) = match fs::read_to_string(path) {
+        let (identity, topic, peers, push, caps, kids, old) = match fs::read_to_string(path) {
             Ok(s) => {
                 let st: State = serde_json::from_str(&s).context("relay.json")?;
                 let key = {
                     use base64::Engine;
                     base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(&st.identity)?
                 };
-                (Identity::from_bytes(key.try_into().map_err(|_| anyhow::anyhow!("bad key"))?), st.topic, st.peers, st.push, st.caps, st.kids)
+                (Identity::from_bytes(key.try_into().map_err(|_| anyhow::anyhow!("bad key"))?), st.topic, st.peers, st.push, st.caps, st.kids, st.old)
             }
             Err(_) => {
                 let id = Identity::generate();
                 let topic = PairOffer::new(&id, url, None).topic;
-                (id, topic, Vec::new(), Default::default(), Default::default(), Vec::new())
+                (id, topic, Vec::new(), Default::default(), Default::default(), Vec::new(), Default::default())
             }
         };
-        let r = Self { url: url.trim_end_matches('/').into(), path: path.into(), identity, topic, peers, push, caps, kids, offer: None };
+        let r = Self { url: url.trim_end_matches('/').into(), path: path.into(), identity, topic, peers, push, caps, kids, old, sub: Default::default(), offer: None };
+        r.sync_sub();
         r.save()?;
         Ok(r)
     }
 
     fn save(&self) -> Result<()> {
-        let st = State { identity: b64(&self.identity.to_bytes()), topic: self.topic.clone(), peers: self.peers.clone(), push: self.push.clone(), caps: self.caps.clone(), kids: self.kids.clone() };
+        let st = State { identity: b64(&self.identity.to_bytes()), topic: self.topic.clone(), peers: self.peers.clone(), push: self.push.clone(), caps: self.caps.clone(), kids: self.kids.clone(), old: self.old.clone() };
         hearth_core::replace_file(&self.path, &serde_json::to_vec_pretty(&st)?)?; // a crash never leaves half a key file
         Ok(())
     }
@@ -140,8 +148,8 @@ impl Relay {
 
     /// Forget the one phone whose public key starts with `key`. From then on the PC drops
     /// everything it sends and seals nothing for it, so it can neither read nor command.
-    /// ponytail: the topic stays; rotating it only stops a removed phone posting junk to the
-    /// relay, and would need the remaining phones told the new one.
+    /// The topic changes too, so the removed phone can't post junk where the others listen:
+    /// see `rotate`.
     pub fn unpair(&mut self, key: &str) -> Result<String, String> {
         let hits = self.phones().into_iter().filter(|(k, _)| k.starts_with(key)).count();
         if hits != 1 {
@@ -152,7 +160,10 @@ impl Relay {
         }
         if let Some(i) = self.kids.iter().position(|k| k.peer.public.starts_with(key)) {
             let gone = self.kids.remove(i);
+            self.old.remove(&gone.peer.public);
+            self.rotate();
             self.save().map_err(|e| format!("{e:#}"))?;
+            self.tell_topic();
             info!(phone = gone.peer.name, child = gone.user, "child's phone unpaired");
             return Ok(gone.peer.public);
         }
@@ -160,9 +171,60 @@ impl Relay {
         let gone = self.peers.remove(i);
         self.push.remove(&gone.public);
         self.caps.remove(&gone.public);
+        self.old.remove(&gone.public);
+        self.rotate();
         self.save().map_err(|e| format!("{e:#}"))?;
+        self.tell_topic();
         info!(phone = gone.name, key = &gone.public[..8.min(gone.public.len())], "phone unpaired");
         Ok(gone.public)
+    }
+
+    /// A new topic. Every phone still paired is served on the one it has (`old`) until it
+    /// says it moved; the PC listens on all of them.
+    /// ponytail: a phone that never moves (an app from before protocol 12) keeps its old
+    /// topic alive, and the removed phone can still post there; the PC drops that unread.
+    fn rotate(&mut self) {
+        let was = std::mem::replace(&mut self.topic, PairOffer::new(&self.identity, &self.url, None).topic);
+        for k in self.peers.iter().map(|p| &p.public).chain(self.kids.iter().map(|k| &k.peer.public)) {
+            self.old.entry(k.clone()).or_insert_with(|| was.clone());
+        }
+        self.offer = None; // an open pairing code names the old topic
+        self.sync_sub();
+    }
+
+    /// Tell every phone that hasn't moved where to (those that can understand it).
+    fn tell_topic(&mut self) {
+        let topic = Body::Topic { topic: self.topic.clone() };
+        for i in 0..self.peers.len() {
+            let key = &self.peers[i].public;
+            if self.old.contains_key(key) && self.caps.get(key).is_some_and(|h| h.proto >= 12) {
+                self.seal_and_send(i, &topic);
+            }
+        }
+        for k in self.kids.iter().map(|k| k.peer.public.clone()).filter(|k| self.old.contains_key(k)).collect::<Vec<_>>() {
+            self.seal_kid(&k, topic.clone());
+        }
+    }
+
+    fn topic_for(&self, key: &str) -> String {
+        self.old.get(key).unwrap_or(&self.topic).clone()
+    }
+
+    fn sync_sub(&self) {
+        let mut all: Vec<&str> = self.old.values().map(String::as_str).filter(|t| *t != self.topic).collect();
+        all.sort_unstable();
+        all.dedup();
+        all.insert(0, &self.topic);
+        *self.sub.lock().unwrap() = all.join(",");
+    }
+
+    /// A phone says it listens on `topic` now.
+    fn moved(&mut self, from: &str, topic: &str) {
+        if topic == self.topic && self.old.remove(from).is_some() {
+            info!(phone = from.get(..8).unwrap_or(""), "phone moved to the new topic");
+            self.sync_sub();
+            self.save_or_warn();
+        }
     }
 
     /// New one-time pairing code (replaces any earlier one) for a parent's phone, or with
@@ -240,12 +302,17 @@ impl Relay {
 
     /// Send to one child's phone. Only KidRules: nothing else is meant for it.
     pub fn send_kid(&mut self, to: &str, rules: hearth_core::KidRules) {
+        self.seal_kid(to, Body::KidRules { rules });
+    }
+
+    fn seal_kid(&mut self, to: &str, body: Body) {
+        let topic = self.topic_for(to);
         let Some(k) = self.kids.iter_mut().find(|k| k.peer.public == to) else { return };
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
-        match Channel::new(&self.identity, &mut k.peer).and_then(|mut c| c.seal(Body::KidRules { rules }, now)) {
+        match Channel::new(&self.identity, &mut k.peer).and_then(|mut c| c.seal(body, now)) {
             Ok(env) => {
                 self.save_or_warn();
-                publish(&self.url, &self.topic, env);
+                publish(&self.url, &topic, env);
             }
             Err(e) => warn!(%e, "seal failed"),
         }
@@ -265,7 +332,7 @@ impl Relay {
                         post(ep.clone(), env.clone());
                     }
                 }
-                publish(&self.url, &self.topic, env)
+                publish(&self.url, &self.topic_for(&self.peers[i].public), env)
             }
             Err(e) => warn!(%e, "seal failed"),
         }
@@ -332,8 +399,18 @@ impl Relay {
                 let _ = self.save();
             }
             return match res {
+                Ok(Body::Topic { topic }) => {
+                    self.moved(&from, &topic);
+                    None
+                }
                 // Its own usage only, under the child it was paired for.
-                Ok(Body::DeviceUsage { day, apps, rules, limits_off, .. }) => Some((from, Body::DeviceUsage { user, day, apps, rules, limits_off })),
+                Ok(Body::DeviceUsage { day, apps, rules, limits_off, .. }) => {
+                    // Still on an old topic (it was offline when the topic changed): again.
+                    if self.old.contains_key(&from) {
+                        self.seal_kid(&from, Body::Topic { topic: self.topic.clone() });
+                    }
+                    Some((from, Body::DeviceUsage { user, day, apps, rules, limits_off }))
+                }
                 Ok(_) => {
                     warn!(child = user, "child's phone sent something other than its usage: ignored");
                     None
@@ -373,6 +450,14 @@ impl Relay {
                 }
                 // Only phones that sent Hello get one back: older apps can't open it.
                 self.send(&from, Body::Hello { proto: hearth_core::PROTO, caps: crate::modules::caps() });
+                // Still on an old topic (offline when it changed, or the app was updated since).
+                if proto >= 12 && self.old.contains_key(&from) {
+                    self.send(&from, Body::Topic { topic: self.topic.clone() });
+                }
+                None
+            }
+            Ok(Body::Topic { topic }) => {
+                self.moved(&from, &topic);
                 None
             }
             Ok(Body::Unknown) => {
@@ -395,7 +480,7 @@ impl Relay {
     /// Reconnects with backoff; resumes from the last seen message id so nothing sent
     /// while disconnected is lost (duplicates are rejected by sequence numbers).
     pub fn subscribe(&self, tx: mpsc::UnboundedSender<String>) {
-        let url = format!("{}/{}/json", self.url, self.topic);
+        let (base, sub) = (self.url.clone(), self.sub.clone());
         std::thread::spawn(move || {
             #[derive(Deserialize)]
             struct Event {
@@ -409,6 +494,10 @@ impl Relay {
             let mut since = "12h".to_string();
             let mut backoff = 1;
             loop {
+                // The topics may change (a phone unpaired): the stream is reopened within a
+                // keepalive (45 s) of that. `since` is a message id, good across topics.
+                let topics = sub.lock().unwrap().clone();
+                let url = format!("{base}/{topics}/json");
                 // Bounded so a half-open connection (suspend, network change) can't hang here
                 // forever: the stream is reopened from `since` every few minutes.
                 let req = ureq::get(format!("{url}?since={since}")).config().timeout_connect(Some(Duration::from_secs(10)));
@@ -417,6 +506,10 @@ impl Relay {
                         backoff = 1;
                         for line in BufReader::new(resp.into_body().into_reader()).lines() {
                             let Ok(line) = line else { break };
+                            if *sub.lock().unwrap() != topics {
+                                backoff = 0;
+                                break;
+                            }
                             if let Ok(ev) = serde_json::from_str::<Event>(&line) {
                                 if ev.event == "message" {
                                     since = ev.id;
@@ -430,7 +523,7 @@ impl Relay {
                     Err(e) => warn!(%e, "relay connection failed"),
                 }
                 std::thread::sleep(Duration::from_secs(backoff));
-                backoff = (backoff * 2).min(60);
+                backoff = (backoff * 2).clamp(1, 60);
             }
         });
     }
@@ -507,8 +600,48 @@ mod tests {
         let key = r.kids[0].peer.public.clone();
         r.unpair(&key[..8]).unwrap();
         assert!(r.kids.is_empty());
+        assert!(r.old.is_empty(), "nobody left to keep the old topic for");
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// Unpairing a phone moves the others to a new topic, one by one as they say so.
+    #[test]
+    fn unpair_changes_the_topic() {
+        use hearth_core::Peer;
+        let dir = std::env::temp_dir().join(format!("hearth-rotate-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("relay.json");
+        let mut r = super::Relay::open("http://127.0.0.1:9", &path).unwrap();
+        let (mum, old_app) = (Identity::generate(), Identity::generate());
+        let peer = |k: &[u8], name: &str| Peer { public: super::b64(k), name: name.into(), sent: 0, received: 0, seen: 0 };
+        r.peers = vec![peer(&mum.public(), "Mum"), peer(&old_app.public(), "Dad"), peer(b"gone", "Lost phone")];
+        let (mum_key, dad_key) = (r.peers[0].public.clone(), r.peers[1].public.clone());
+        r.caps.insert(mum_key.clone(), super::Hello { proto: 12, caps: vec![] });
+        let was = r.topic.clone();
+        r.start_pairing(None);
+        r.unpair(&super::b64(b"gone")).unwrap();
+        assert_ne!(r.topic, was);
+        assert!(r.offer.is_none(), "a code naming the old topic is withdrawn");
+        assert_eq!((r.topic_for(&mum_key), r.topic_for(&dad_key)), (was.clone(), was.clone()), "served where they are");
+        assert_eq!(*r.sub.lock().unwrap(), format!("{},{was}", r.topic), "listening on both");
+        assert_eq!((r.peers[0].sent, r.peers[1].sent), (1, 0), "told only the phone that understands it");
+
+        let mut to_pc = peer(&r.identity.public(), "PC");
+        let mut say = |b: Body, n: u64| Channel::new(&mum, &mut to_pc).unwrap().seal(b, n).unwrap();
+        assert!(r.receive(&say(Body::Topic { topic: "hearth-made-up".into() }, 1)).is_none());
+        assert_eq!(r.topic_for(&mum_key), was, "only the real topic counts");
+        let now = r.topic.clone();
+        assert!(r.receive(&say(Body::Topic { topic: now.clone() }, 2)).is_none());
+        assert_eq!((r.topic_for(&mum_key), r.topic_for(&dad_key)), (now.clone(), was.clone()));
+        // Kept across a restart; a second unpair keeps the older app on its first topic.
+        let mut again = super::Relay::open("http://127.0.0.1:9", &path).unwrap();
+        assert_eq!(again.topic_for(&dad_key), was);
+        again.unpair(&mum_key).unwrap();
+        assert_eq!(again.topic_for(&dad_key), was);
+        assert_eq!(*again.sub.lock().unwrap(), format!("{},{was}", again.topic));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn push_endpoints() {
         assert!(super::push_endpoint_ok("https://ntfy.sh/upAbC123?up=1"));

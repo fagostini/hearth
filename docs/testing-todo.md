@@ -45,7 +45,16 @@ Every desktop test so far ran in a VM with Ubuntu 24.04 GNOME and GDM auto-login
 - [ ] Use the kid spike APK on a phone for two days of real use.
 - [ ] Send the log it writes, so the Phase 7 design can be decided.
 
-### 1.5 F-Droid build server
+### 1.5 New on `master` after 0.3.0 (protocol 12), none of it tried outside unit tests
+- [ ] Rules, "Different each day": set a short Wednesday, check the PC locks by it and the child's "My screen time" shows that day's hours. With an app older than this, change school-day minutes: the per-day rules go and the change applies.
+- [ ] Rules, "Change the name shown": the name appears on Today, Week and in notifications, on a second phone too.
+- [ ] Rules, "+ Add an app": the PC's apps arrive in the list within a few seconds; a limit on one picked there closes it.
+- [ ] `sudo hearthd unpair <key>` with two phones paired: the other phone keeps working (it moved to the new topic; `journalctl -u hearthd` says "phone moved"), and still does after an app restart and after a `hearthd` restart.
+- [ ] Flatpak Firefox and Chromium after `sudo hearthd browser-policies`: secure DNS is off and greyed out (`about:policies`, `chrome://policy`).
+- [ ] Setup's desktop lock-down: GNOME Terminal, Console and Konsole close when opened; `flatpak --user install` is refused for the child.
+- [ ] Hearth Kid as device owner on a factory-reset phone (`kid/README.md`): can't be uninstalled; with app limits switched off a blocked app is greyed out; "Remove the device lock" appears in teen mode and works.
+
+### 1.6 F-Droid build server
 Local `fdroid build` from `v0.2.3` passed (see `hearth/packaging/fdroid/README.md`). Not covered locally: the recipe's `sudo:` lines, which only run on F-Droid's build server.
 
 - [ ] Fork gitlab.com/fdroid/fdroiddata, add `metadata/org.hearth.hearth.yml`, run `fdroid lint org.hearth.hearth` and `fdroid rewritemeta org.hearth.hearth`.
@@ -64,7 +73,7 @@ Local `fdroid build` from `v0.2.3` passed (see `hearth/packaging/fdroid/README.m
 
 ## 3. Still to do with your accounts
 
-- [ ] **F-Droid:** the fdroiddata merge request (see 1.5).
+- [ ] **F-Droid:** the fdroiddata merge request (see 1.6).
 - [ ] **AUR:** publish the package from `hearth/packaging/aur/PKGBUILD` (it builds from the GitHub tag; tested in an Arch container).
 
 ---
@@ -78,7 +87,6 @@ These need building before they can be tested:
 - AI chat browser extension.
 - A drill made from a photo of a word list; FSRS scheduling for drills.
 - Family learning goal.
-- Desktop lock-down (terminal, `flatpak --user`).
 - Dimming the screen as time runs out.
 
 ---

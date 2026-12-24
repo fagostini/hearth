@@ -1,6 +1,6 @@
 # Hearth: to do
 
-State on 2026-11-26: v0.1.2 is released on GitHub (.deb, .rpm, signed APK). Linux packages and the setup wizard are tested on Ubuntu 24.04, Fedora 43 (container) and Arch.
+State on 2026-12-24: v0.3.0 is released on GitHub (.deb and .rpm for the core and the three modules, signed APK). On `master` since, not released: per-weekday rules, a name per child, the installed-app picker, the relay topic change on unpair, Flatpak browser policies, desktop lock-down in setup, device owner for Hearth Kid (protocol 12). What still needs real hardware: [docs/testing-todo.md](docs/testing-todo.md); the plan: [docs/extensions-plan.md](docs/extensions-plan.md).
 
 ## Fix first
 
@@ -10,10 +10,12 @@ State on 2026-11-26: v0.1.2 is released on GitHub (.deb, .rpm, signed APK). Linu
 - [ ] Check which other desktops set `IdleHint` (KDE, Cinnamon, XFCE) and add them to the list in `crates/hearthd/src/main.rs`. Needs a real session of each: trusting one that never sets it would count an idle PC as used. Until then they're trusted once seen idle.
 - [x] **Child can squat their resolver port.** Resolver ports are now 960-988 (privileged), handed to hearth-dns in web.json; hearthd warns if `net.ipv4.ip_unprivileged_port_start` is lowered.
 - [x] **DoH via browser settings.** Setup (or `sudo hearthd browser-policies`) installs locked DoH-off policies for Firefox and Chrome-family browsers; uninstall removes them.
-- [ ] Flatpak browsers: policies live inside the Flatpak (`/var/lib/flatpak/extension/...` or `--filesystem` overrides); not covered. Lower risk: they share the host network, so the DoH host block and canary still apply.
+- [x] Flatpak browsers: setup writes the DoH-off policy for Flathub's Firefox (systemconfig extension) and Chromium (its extension point) too. Not tried with the real Flatpaks yet.
+- [ ] Brave's and Chrome's Flatpaks have no policy location: only the DoH host block and canary apply there.
 - [x] **Per-app limits key on the systemd unit name**, which the child controls (terminal launch, copied `.desktop`, `systemd-run -u`). Also match `/proc/<pid>/exe` and `.flatpak-info`. Done: learned exe per app + Flatpak ID, across all the child's cgroups. Ceiling: a copy of a program to another path is a new exe.
 - [x] **No way to unpair a phone.** `sudo hearthd phones` / `sudo hearthd unpair <key>`.
-- [ ] Rotate the relay topic on unpair (stops a removed phone posting junk to the relay; remaining phones must be told the new topic, so it needs app support).
+- [x] Rotate the relay topic on unpair: the PC moves, tells each remaining phone (protocol 12) and serves it on the old topic until it answers. Not tried over a real relay yet.
+- [ ] A phone that never moves (app older than protocol 12) keeps its old topic alive for good; drop such topics after some weeks once old apps are gone.
 - [x] Name phones at pairing: they're all "Parent's phone" now, so `hearthd phones` can only tell them apart by key.
 - [x] **Linger survives logout.** TerminateSession leaves a lingering child's `app.slice` running; also kill it (or `SetUserLinger(uid, false)`).
 
@@ -76,18 +78,24 @@ UI/UX:
 - [ ] Store listing, privacy policy page, Data safety form (no data collected; messages end to end encrypted through the relay), content rating.
 
 ## Not tested yet
+See [docs/testing-todo.md](docs/testing-todo.md) for the full list. From this file:
 - [ ] The wizard's warning when GNOME's own parental controls (Malcontent) also limit a child: needs a GNOME machine with session limits set.
 - [ ] The .rpm on a real Fedora install (services starting; the container had no systemd).
-- [ ] Fedora's `authselect` may write `nss-resolve` back into `/etc/nsswitch.conf`, reopening the web-filter bypass. `hearthd` could check this at start (`crates/hearthd/src/setup.rs:196`).
+- [x] Fedora's `authselect` writing `nss-resolve` back: setup now selects a copy of the profile without it (tested in a Fedora container).
+
+## Known limits
+- [ ] Home network module: a device with its own DNS server, or using IPv6 DNS, gets around it. A PC that only answers DNS can't stop that; the README says what to block on the router. Closing it in Hearth means the PC (or a Pi) becoming the network's gateway.
+- [ ] Rules for many children with long block lists can outgrow one relay message (ntfy takes 4096 bytes and turns anything longer into an attachment the phone can't open). Send one `Rules` message per child if it turns up.
+- [ ] A text console (Ctrl+Alt+F3) gives a locked-down child a shell: time counts and the web filter applies there, app limits don't.
 
 ## Later (deliberate shortcuts, upgrade when needed)
-- [ ] Name the phone when pairing; it's always "Parent's phone" (`app/lib/hub.dart:188`).
-- [ ] A display name per child, editable in the app (`app/lib/hub.dart:251`).
-- [ ] Per-app limits: pick from the PC's installed apps instead of typing the app ID (`app/lib/screens.dart:1335`).
+- [x] Name the phone when pairing.
+- [x] A display name per child, editable in the app (Rules, kept on the PC).
+- [x] Per-app limits: pick from the PC's installed apps.
+- [x] Per-day rules beyond school days / weekend; the TOML import keeps other days.
 - [ ] Notifications without a UnifiedPush app (embedded FCM), only if parents ask (`app/lib/push.dart:19`).
-- [ ] Per-day rules beyond school days / weekend; the TOML import drops other days (`crates/hearthd/src/config.rs:98`).
 - [ ] Idle timeout per child (`crates/hearthd/src/accounting.rs:4`).
-- [ ] Desktop admin through polkit instead of a root check (`crates/hearthd/src/api.rs:59`).
-- [ ] Count relay messages that fail to open instead of dropping them silently (`crates/hearth-core/src/client.rs:138`).
-- [ ] Filter private addresses for phone push endpoints (`crates/hearthd/src/relay.rs:224`).
+- [ ] Desktop admin through polkit instead of a root check (`crates/hearthd/src/api.rs:245`).
+- [ ] Count relay messages that fail to open instead of dropping them silently (`crates/relay-core/src/client.rs`).
+- [ ] Filter private addresses for phone push endpoints (`crates/hearthd/src/relay.rs`).
 - [ ] iOS app: no `ios/` project yet (needs a Mac).

@@ -17,7 +17,7 @@ const NSSWITCH: &str = "/etc/nsswitch.conf";
 const FIREFOX_POLICIES: &str = "/etc/firefox/policies/policies.json";
 /// Managed-policy folders of Chrome-family browsers (deb/rpm, and Ubuntu's snap Chromium).
 /// We write our own `hearth.json` in each; packaging removes it on uninstall.
-/// ponytail: Flatpak browsers read policies elsewhere; not covered.
+/// Flatpak browsers don't see /etc: see `flatpak_policies`.
 pub const CHROMIUM_POLICY_DIRS: &[&str] = &[
     "/etc/opt/chrome/policies/managed",
     "/etc/chromium/policies/managed",
@@ -32,7 +32,17 @@ pub const CHROMIUM_POLICY_DIRS: &[&str] = &[
 const KID_APPS: &[(&str, &str)] =
     &[("org.kde.gcompris", "GCompris (activities, 2-10)"), ("org.tuxpaint.Tuxpaint", "Tux Paint (drawing)"), ("org.kde.ktouch", "KTouch (typing)")];
 
+/// Terminal emulators, by desktop app ID: blocked for a child whose desktop is locked down.
+/// ponytail: hand-kept list; a terminal that isn't on it can be blocked from the parent app.
+const TERMINALS: &[&str] = &[
+    "org.gnome.Terminal", "org.gnome.Console", "org.gnome.Ptyxis", "org.kde.konsole", "org.kde.yakuake",
+    "xfce4-terminal", "mate-terminal", "lxterminal", "qterminal", "xterm", "debian-xterm", "debian-uxterm",
+    "com.gexperts.Tilix", "kitty", "Alacritty", "org.wezfurlong.wezterm", "com.mitchellh.ghostty", "foot",
+];
+
 struct Child {
+    /// Desktop app IDs blocked from the start (the terminals, with a locked-down desktop).
+    blocked: Vec<String>,
     always_allowed: Vec<String>,
     user: String,
     school: u32,
@@ -83,7 +93,9 @@ pub async fn run(kid_pc: bool) -> anyhow::Result<()> {
                  would lock the same session. Turn its screen time limits off in Settings > Parental Controls."
             );
         }
-        children.push(Child { user, school, weekend, allowed, safesearch, always_allowed: vec![] });
+        let mut child = Child { user, school, weekend, allowed, safesearch, always_allowed: vec![], blocked: vec![] };
+        lock_down(&mut child, kid_pc).await?;
+        children.push(child);
     }
 
     if kid_pc {
@@ -165,6 +177,36 @@ async fn kid_pc_setup(children: &mut [Child]) -> anyhow::Result<()> {
             }
         }
     }
+    Ok(())
+}
+
+/// A locked-down desktop: no terminal (so no `systemd-run`, no programs started by hand) and
+/// no apps installed into the child's own Flatpak folder (a browser of their own would skip
+/// the browser policies). Offered to everyone, suggested for a kid's PC.
+/// ponytail: a text console (Ctrl+Alt+F3) still gives a shell; its time counts and the web
+/// filter applies there, but app limits don't.
+async fn lock_down(c: &mut Child, kid_pc: bool) -> anyhow::Result<()> {
+    if !yes(&format!("  Lock down {}'s desktop? (no terminal, no installing apps of their own)", c.user), kid_pc)? {
+        return Ok(());
+    }
+    c.blocked = TERMINALS.iter().map(|t| t.to_string()).collect();
+    let uid = config::uid_of(&fs::read_to_string("/etc/passwd")?, &c.user).unwrap_or(0);
+    match no_user_flatpaks(uid).await {
+        Ok(()) => println!("  Done: terminals are blocked, and Flatpak won't install apps for {} alone.", c.user),
+        Err(_) => println!(
+            "  Terminals are blocked. Installing Flatpak apps of their own couldn't be turned off: that needs\n  \
+             GNOME Parental Controls (the malcontent package). Install it and run setup again."
+        ),
+    }
+    Ok(())
+}
+
+/// Malcontent's app filter, which Flatpak obeys: nothing into the user's own installation.
+async fn no_user_flatpaks(uid: u32) -> anyhow::Result<()> {
+    let conn = zbus::Connection::system().await?;
+    let path = format!("/org/freedesktop/Accounts/User{uid}");
+    let p = zbus::Proxy::new(&conn, "org.freedesktop.Accounts", path, "com.endlessm.ParentalControls.AppFilter").await?;
+    p.set_property("AllowUserInstallation", false).await?;
     Ok(())
 }
 
@@ -296,19 +338,46 @@ pub fn browser_policies() -> anyhow::Result<()> {
     }
     for dir in CHROMIUM_POLICY_DIRS {
         fs::create_dir_all(dir)?;
-        fs::write(Path::new(dir).join("hearth.json"), "{\"DnsOverHttpsMode\": \"off\"}\n")?;
+        fs::write(Path::new(dir).join("hearth.json"), CHROMIUM_POLICY)?;
     }
-    let existing = fs::read_to_string(FIREFOX_POLICIES).ok();
+    firefox_policy(Path::new(FIREFOX_POLICIES))?;
+    if Path::new(FLATPAK).exists() {
+        let (firefox, chromium) = flatpak_policies(Path::new(FLATPAK), std::env::consts::ARCH);
+        firefox_policy(&firefox)?;
+        fs::create_dir_all(chromium.parent().unwrap())?;
+        fs::write(&chromium, CHROMIUM_POLICY)?;
+    }
+    println!("Done. Restart any open browser for it to apply.");
+    Ok(())
+}
+
+const CHROMIUM_POLICY: &str = "{\"DnsOverHttpsMode\": \"off\"}\n";
+const FLATPAK: &str = "/var/lib/flatpak";
+
+/// Where Flatpak browsers read system policies (they can't see /etc), under the system
+/// installation `root`: Firefox from its systemconfig extension (Firefox 115+), Chromium from
+/// an extension point of its own (version "1"). Root-owned, like /etc. Packaging removes both.
+/// ponytail: Flathub's Firefox and Chromium; Brave's and Chrome's Flatpaks have no such
+/// place, so there the DoH host block and canary in dns.rs are all there is.
+fn flatpak_policies(root: &Path, arch: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+    (
+        root.join(format!("extension/org.mozilla.firefox.systemconfig/{arch}/stable/policies/policies.json")),
+        root.join(format!("extension/org.chromium.Chromium.Extension.hearth/{arch}/1/policies/managed/hearth.json")),
+    )
+}
+
+/// DoH off and locked in the Firefox policies file at `path`, keeping what an admin put there.
+fn firefox_policy(path: &Path) -> anyhow::Result<()> {
+    let existing = fs::read_to_string(path).ok();
     let merged = with_firefox_doh_off(existing.as_deref())?;
-    fs::create_dir_all(Path::new(FIREFOX_POLICIES).parent().unwrap())?;
+    fs::create_dir_all(path.parent().unwrap())?;
     // Uninstalling puts the backup back; an empty policy set if there was no file before.
     // Not overwritten on a second setup run, so it stays the pre-Hearth original.
-    let backup = format!("{FIREFOX_POLICIES}.hearth-backup");
+    let backup = format!("{}.hearth-backup", path.display());
     if !Path::new(&backup).exists() {
         fs::write(&backup, existing.as_deref().unwrap_or("{}\n"))?;
     }
-    fs::write(FIREFOX_POLICIES, merged)?;
-    println!("Done. Restart any open browser for it to apply.");
+    fs::write(path, merged)?;
     Ok(())
 }
 
@@ -440,6 +509,12 @@ fn config_toml(children: &[Child], relay: &str) -> String {
         for d in ["sat", "sun"] {
             s += &format!("[child.weekday.{d}]\ndaily_minutes = {}\n", c.weekend);
         }
+        if !c.blocked.is_empty() {
+            s += "[child.apps]\n";
+            for a in &c.blocked {
+                s += &format!("{a:?} = 0\n");
+            }
+        }
         if c.safesearch {
             s += "[child.web]\nsafesearch = true\n";
         }
@@ -505,6 +580,20 @@ mod tests {
     }
 
     #[test]
+    fn flatpak_browser_policies() {
+        let root = std::env::temp_dir().join(format!("hearth-flatpak-{}", std::process::id()));
+        let (firefox, chromium) = flatpak_policies(&root, "x86_64");
+        assert!(firefox.ends_with("extension/org.mozilla.firefox.systemconfig/x86_64/stable/policies/policies.json"));
+        assert!(chromium.ends_with("extension/org.chromium.Chromium.Extension.hearth/x86_64/1/policies/managed/hearth.json"));
+        firefox_policy(&firefox).unwrap();
+        firefox_policy(&firefox).unwrap(); // a second setup run
+        let v: serde_json::Value = serde_json::from_str(&fs::read_to_string(&firefox).unwrap()).unwrap();
+        assert_eq!(v["policies"]["DNSOverHTTPS"]["Locked"], true);
+        assert_eq!(fs::read_to_string(format!("{}.hearth-backup", firefox.display())).unwrap(), "{}\n", "the backup stays the original");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn nss_resolve_removed() {
         let fedora = "passwd: files\nhosts:      files myhostname mdns4_minimal [NOTFOUND=return] resolve [!UNAVAIL=return] dns\n";
         let fixed = without_nss_resolve(fedora).unwrap();
@@ -525,8 +614,8 @@ mod tests {
     #[test]
     fn written_config_loads() {
         let kids = [
-            Child { user: "mia".into(), school: 90, weekend: 150, allowed: Some("07:00-20:00".into()), safesearch: true, always_allowed: vec!["org.kde.gcompris".into()] },
-            Child { user: "leo".into(), school: 0, weekend: 0, allowed: None, safesearch: false, always_allowed: vec![] },
+            Child { user: "mia".into(), school: 90, weekend: 150, allowed: Some("07:00-20:00".into()), safesearch: true, always_allowed: vec!["org.kde.gcompris".into()], blocked: TERMINALS.iter().map(|t| t.to_string()).collect() },
+            Child { user: "leo".into(), school: 0, weekend: 0, allowed: None, safesearch: false, always_allowed: vec![], blocked: vec![] },
         ];
         let cfg: config::Config = toml::from_str(&config_toml(&kids, "https://ntfy.sh")).unwrap();
         assert_eq!(cfg.relay.as_deref(), Some("https://ntfy.sh"));
@@ -535,6 +624,11 @@ mod tests {
         assert!(cfg.child[0].web.is_some() && cfg.child[1].web.is_none());
         assert_eq!(r.allowed.as_deref(), Some(&["org.kde.gcompris".to_string()][..]), "kid-pc apps stay open");
         assert_eq!(cfg.child[1].to_rules().unwrap().allowed, None);
+        // A locked-down desktop: every terminal blocked, and the rules pass the phone's checks.
+        assert_eq!(r.apps.len(), TERMINALS.len());
+        assert!(r.apps.iter().all(|a| a.minutes == 0) && r.apps.iter().any(|a| a.app == "org.gnome.Terminal"));
+        assert!(config::days_from(&r).is_ok());
+        assert!(cfg.child[1].to_rules().unwrap().apps.is_empty());
     }
 
     #[test]

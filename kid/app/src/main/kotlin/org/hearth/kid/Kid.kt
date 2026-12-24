@@ -80,6 +80,7 @@ fun sendReport(ctx: Context): String {
         Thread.sleep(5_000)
         fetchRules(ctx)
     }
+    lockDown(ctx)
     return err
 }
 
@@ -113,6 +114,7 @@ class ReportJob : JobService() {
 class KidActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var code: EditText
+    private lateinit var unlock: Button
     private val dir get() = filesDir.path
 
     override fun onCreate(state: Bundle?) {
@@ -128,6 +130,7 @@ class KidActivity : Activity() {
         col.addView(code)
         button("Pair with the family PC") { pair() }
         button("Send report now") { work { sendReport(this) } }
+        unlock = button("Remove the device lock") { release(this); show() }
         button("Location test (Phase 7 spike)") { startActivity(Intent(this, SpikeActivity::class.java)) }
         setContentView(ScrollView(this).apply { addView(col) })
         shared(intent)
@@ -170,6 +173,8 @@ class KidActivity : Activity() {
         val battery = getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
         code.visibility = if (paired) android.view.View.GONE else android.view.View.VISIBLE
         val rules = KidRules.load(this)
+        // Only where a parent has let go: teen mode (set in the parent app), or never paired.
+        unlock.visibility = if (isOwner(this) && (rules?.teen == true || !paired)) android.view.View.VISIBLE else android.view.View.GONE
         val limits = rules?.apps?.map { (app, m) -> if (m == 0) "$app blocked" else "$app $m min" }?.joinToString(", ")
         status.text = listOf(
             if (paired) "Paired with the family PC." else "Not paired yet.",
@@ -183,6 +188,7 @@ class KidActivity : Activity() {
                     limits?.takeIf { it.isNotEmpty() }?.let { "Limits: $it" },
                 ).joinToString("\n")
             },
+            if (isOwner(this)) "Device lock: on (Hearth Kid can't be removed)." else "",
             if (battery) "Battery limits: off." else "Battery limits: on (reports may be late).",
             lastNote(this),
         ).filter { it.isNotEmpty() }.joinToString("\n")

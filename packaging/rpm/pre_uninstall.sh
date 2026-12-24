@@ -9,6 +9,11 @@ if [ "$1" -eq 0 ]; then
         /etc/opt/edge/policies/managed/hearth.json
     [ ! -f /etc/firefox/policies/policies.json.hearth-backup ] || \
         mv /etc/firefox/policies/policies.json.hearth-backup /etc/firefox/policies/policies.json || :
+    # The same for Flatpak browsers (their own policy folders under /var/lib/flatpak).
+    rm -rf /var/lib/flatpak/extension/org.chromium.Chromium.Extension.hearth
+    for f in /var/lib/flatpak/extension/org.mozilla.firefox.systemconfig/*/stable/policies/policies.json.hearth-backup; do
+        [ ! -f "$f" ] || mv "$f" "${f%.hearth-backup}" || :
+    done
     # Where authselect manages nsswitch.conf, setup selected custom/hearth instead: back to
     # the profile and features it was copied from.
     if [ -f /etc/authselect/custom/hearth/hearth-from ]; then

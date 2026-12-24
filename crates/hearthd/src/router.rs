@@ -169,6 +169,15 @@ impl Daemon {
             hearth_core::Body::GetRules => {
                 r.send(&from, crate::child::rules_body(children));
             }
+            hearth_core::Body::GetApps { user } => {
+                let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
+                let apps = children.iter().find(|c| c.user == user).and_then(|c| crate::config::home_of(&passwd, &c.user)).map(|h| crate::apps::installed(&h)).unwrap_or_default();
+                let parts = crate::apps::parts(apps, 2400);
+                let n = parts.len();
+                for (i, apps) in parts.into_iter().enumerate() {
+                    r.send(&from, hearth_core::Body::Apps { user: user.clone(), part: i as u16, more: i + 1 < n, apps });
+                }
+            }
             hearth_core::Body::GetHistory => match history_body(children, store) {
                 Ok(h) => r.send(&from, h),
                 Err(e) => warn!(%e, "history query failed"),
@@ -178,6 +187,7 @@ impl Daemon {
                     None => Err(anyhow::anyhow!("no child called {}", rules.user)),
                     Some(c) => {
                         rules.games = None; // the PC's list, not a rule
+                        rules.name = rules.name.map(|n| n.trim().to_string());
                         rules.keep_unknown(&c.rules); // an older app leaves out what it doesn't know
                         c.set_rules(rules.clone()).and_then(|()| store.save_rules(&rules))
                     }

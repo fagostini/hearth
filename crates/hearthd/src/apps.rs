@@ -143,6 +143,75 @@ pub fn steam_games(home: &Path) -> Vec<hearth_core::Game> {
     games
 }
 
+/// (Name, shown in menus?) of a .desktop file: its [Desktop Entry] group only, the unlocalised
+/// Name. Not shown: NoDisplay, Hidden, or not an application.
+fn desktop_entry(text: &str) -> Option<(String, bool)> {
+    let (mut main, mut name, mut shown) = (false, None, true);
+    for l in text.lines().map(str::trim) {
+        if l.starts_with('[') {
+            main = l == "[Desktop Entry]";
+        } else if let (true, Some((k, v))) = (main, l.split_once('=')) {
+            match (k.trim(), v.trim()) {
+                ("Name", v) => name = Some(v.to_string()),
+                ("NoDisplay" | "Hidden", "true") => shown = false,
+                ("Type", t) if t != "Application" => shown = false,
+                _ => {}
+            }
+        }
+    }
+    Some((name?, shown))
+}
+
+/// Desktop apps `home`'s owner can start from the menu: system, Flatpak, Snap and their own
+/// .desktop files, as (app ID, name), sorted by name. The ID is the file's name, which is
+/// what the desktop names the app's unit after (see `app_id`).
+pub fn installed(home: &Path) -> Vec<hearth_core::Game> {
+    let dirs = [
+        PathBuf::from("/usr/share/applications"),
+        "/usr/local/share/applications".into(),
+        "/var/lib/flatpak/exports/share/applications".into(),
+        "/var/lib/snapd/desktop/applications".into(),
+        home.join(".local/share/applications"),
+        home.join(".local/share/flatpak/exports/share/applications"),
+    ];
+    let mut out: Vec<hearth_core::Game> = Vec::new();
+    for e in dirs.iter().filter_map(|d| fs::read_dir(d).ok()).flatten().flatten() {
+        let file = e.file_name().to_string_lossy().into_owned();
+        let Some(id) = file.strip_suffix(".desktop") else { continue };
+        // The child's own folder is theirs to write: sizes and characters are checked.
+        if id.is_empty() || id.len() > 100 || id.contains(' ') || desktop_part(id) || out.iter().any(|g| g.id == id) {
+            continue;
+        }
+        if e.metadata().is_ok_and(|m| m.len() > 64 * 1024) {
+            continue;
+        }
+        if let Some((name, true)) = fs::read_to_string(e.path()).ok().as_deref().and_then(desktop_entry) {
+            let name: String = name.chars().filter(|c| !c.is_control()).take(40).collect();
+            out.push(hearth_core::Game { id: id.to_string(), name });
+        }
+    }
+    out.sort_by_key(|g| g.name.to_lowercase());
+    out.truncate(400);
+    out
+}
+
+/// `apps` in parts of at most about `max` bytes of JSON each (ntfy takes 4096 bytes a
+/// message, and the sealed envelope is a third bigger than what's in it). Always one part.
+pub fn parts(apps: Vec<hearth_core::Game>, max: usize) -> Vec<Vec<hearth_core::Game>> {
+    let mut out = vec![vec![]];
+    let mut size = 0;
+    for a in apps {
+        let n = a.id.len() + a.name.len() + 24;
+        if size + n > max && size > 0 {
+            out.push(vec![]);
+            size = 0;
+        }
+        size += n;
+        out.last_mut().unwrap().push(a);
+    }
+    out
+}
+
 /// `"key"  "value"` lines of Valve's KeyValues text (.acf, .vdf).
 fn vdf_values<'a>(text: &'a str, key: &'a str) -> impl Iterator<Item = String> + 'a {
     text.lines().filter_map(move |l| {
@@ -199,6 +268,11 @@ pub fn running(uid: u32, learned: &Learned) -> (Running, Vec<(String, String)>) 
             }
             let mut ids: HashSet<String> = exe.as_ref().and_then(|e| learned.get(e)).into_iter().flatten().cloned().collect();
             ids.extend(fp);
+            // GNOME Terminal's windows belong to a server started over D-Bus, in a unit of
+            // its own that isn't named after the app: without this a limit on it never bites.
+            if exe.as_deref().is_some_and(|e| e.ends_with("/gnome-terminal-server")) {
+                ids.insert("org.gnome.Terminal".into());
+            }
             // A Steam game counts as itself and towards "games" (all games together).
             if let Some(g) = steam_game(pid) {
                 ids.insert(g);
@@ -319,6 +393,27 @@ mod tests {
         let g = super::steam_games(&home);
         assert_eq!(g.iter().map(|g| (g.id.as_str(), g.name.as_str())).collect::<Vec<_>>(), [("steam:570", "Dota 2"), ("steam:105600", "Terraria")]);
         std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn installed_apps() {
+        let home = std::env::temp_dir().join(format!("hearth-apps-{}", std::process::id()));
+        let dir = home.join(".local/share/applications");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("zz.hearth.TestGame.desktop"), "[Desktop Entry]\nType=Application\nName=Test Game\nName[de]=Testspiel\n[Desktop Action x]\nName=New Window\n").unwrap();
+        std::fs::write(dir.join("zz.hearth.Hidden.desktop"), "[Desktop Entry]\nName=Hidden\nNoDisplay=true\n").unwrap();
+        std::fs::write(dir.join("zz.hearth.Link.desktop"), "[Desktop Entry]\nType=Link\nName=A link\n").unwrap();
+        std::fs::write(dir.join("notes.txt"), "Name=No").unwrap();
+        let got = super::installed(&home);
+        let mine: Vec<_> = got.iter().filter(|g| g.id.starts_with("zz.hearth.")).map(|g| (g.id.as_str(), g.name.as_str())).collect();
+        assert_eq!(mine, [("zz.hearth.TestGame", "Test Game")]);
+        std::fs::remove_dir_all(home).unwrap();
+
+        let many: Vec<_> = (0..100).map(|i| hearth_core::Game { id: format!("org.example.App{i}"), name: format!("App number {i}") }).collect();
+        let parts = super::parts(many.clone(), 2400);
+        assert!(parts.len() > 1 && parts.iter().all(|p| serde_json::to_string(p).unwrap().len() <= 2600));
+        assert_eq!(parts.concat(), many);
+        assert_eq!(super::parts(vec![], 2400), vec![vec![]], "an empty list is still an answer");
     }
 
     #[test]

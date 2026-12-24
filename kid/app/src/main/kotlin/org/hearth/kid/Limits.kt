@@ -2,9 +2,9 @@
 // An accessibility service sees which app comes to the front (window changes only, no screen
 // content) and sends the child to the home screen when that app's time is up, it's blocked, or
 // it's outside the allowed hours. The phone, messages and Hearth Kid always stay usable.
-// ponytail: no device-owner lock-down; a child can turn the service off in Settings. Then a
-// report goes at once and the parents get an alert. Uninstalling Hearth Kid shows as reports
-// stopping, which the PC alerts about after 6 hours.
+// A child can turn the service off in Settings. Then a report goes at once and the parents
+// get an alert; uninstalling Hearth Kid shows as reports stopping, which the PC alerts about
+// after 6 hours. With Hearth Kid as device owner (Owner.kt) neither gets them anywhere.
 package org.hearth.kid
 
 import android.accessibilityservice.AccessibilityService
@@ -145,6 +145,7 @@ class LimitService : AccessibilityService() {
     }
 
     override fun onServiceConnected() {
+        lockDown(this) // back on: nothing stays suspended
         tick.postDelayed(check, 60_000)
     }
 
@@ -163,6 +164,7 @@ class LimitService : AccessibilityService() {
 
     /** Switched off in Accessibility: tell the PC now, not at the next 30-minute report. */
     override fun onUnbind(intent: Intent?): Boolean {
+        lockDown(this) // device owner: suspend what the service would have closed
         reportSoon(this)
         return super.onUnbind(intent)
     }

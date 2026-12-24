@@ -82,6 +82,17 @@ Future<void> requestAudit({
   stateKey: stateKey,
 );
 
+/// Ask which desktop apps `user` has on the PC (protocol 12); answered with `Msg::Apps`.
+Future<void> requestApps({
+  required String statePath,
+  required List<int> stateKey,
+  required String user,
+}) => RustLib.instance.api.crateApiRequestApps(
+  statePath: statePath,
+  stateKey: stateKey,
+  user: user,
+);
+
 Future<void> requestRules({
   required String statePath,
   required List<int> stateKey,
@@ -301,6 +312,24 @@ class ChildHistory {
           apps == other.apps;
 }
 
+class DayRule {
+  final int minutes;
+  final String? window;
+
+  const DayRule({required this.minutes, this.window});
+
+  @override
+  int get hashCode => minutes.hashCode ^ window.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DayRule &&
+          runtimeType == other.runtimeType &&
+          minutes == other.minutes &&
+          window == other.window;
+}
+
 class DayUse {
   final String date;
   final PlatformInt64 usedS;
@@ -329,7 +358,7 @@ class DayUse {
           limitS == other.limitS;
 }
 
-/// A Steam game: id "steam:" plus its AppId.
+/// A Steam game (id "steam:" plus its AppId), or a desktop app (its app ID).
 class Game {
   final String id;
   final String name;
@@ -454,6 +483,15 @@ sealed class Msg with _$Msg {
     required bool fresh,
   }) = Msg_Audit;
 
+  /// Desktop apps on the PC that `user` could be limited in (protocol 12), in parts:
+  /// `part` counts from 0, `more` says another follows.
+  const factory Msg.apps({
+    required String user,
+    required int part_,
+    required bool more,
+    required List<Game> apps,
+  }) = Msg_Apps;
+
   /// The PC's answer to `hello`: its protocol version and the modules it has.
   const factory Msg.hello({required int proto, required List<String> caps}) =
       Msg_Hello;
@@ -499,6 +537,13 @@ class Rules {
   /// The web rule from before filtering was switched off (the PC keeps it), to restore.
   final WebRule? webOff;
 
+  /// A rule per weekday, Monday first (protocol 12): seven, or none for school days and
+  /// weekends only.
+  final List<DayRule> days;
+
+  /// What the family calls the child (protocol 12); "" = the account name.
+  final String name;
+
   const Rules({
     required this.user,
     required this.schoolMinutes,
@@ -513,6 +558,8 @@ class Rules {
     required this.teen,
     required this.teenFrom,
     this.webOff,
+    required this.days,
+    required this.name,
   });
 
   @override
@@ -529,7 +576,9 @@ class Rules {
       games.hashCode ^
       teen.hashCode ^
       teenFrom.hashCode ^
-      webOff.hashCode;
+      webOff.hashCode ^
+      days.hashCode ^
+      name.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -548,7 +597,9 @@ class Rules {
           games == other.games &&
           teen == other.teen &&
           teenFrom == other.teenFrom &&
-          webOff == other.webOff;
+          webOff == other.webOff &&
+          days == other.days &&
+          name == other.name;
 }
 
 class WebRule {
